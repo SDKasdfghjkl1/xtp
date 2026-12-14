@@ -13,7 +13,7 @@ using namespace std;
 using namespace ftxui;
 namespace fs = filesystem;
 
-// AIGC
+// AIGC start
 #ifdef _WIN32
 // MinGW 的 argv 是系统 ANSI 编码（中文 Windows 为 GBK / CP_ACP），而
 // std::filesystem::path 从 char* 构造时按 UTF-8 解析，GBK 字节里含非法
@@ -42,6 +42,7 @@ static string toNative(const fs::path &p) {
 static fs::path fromNative(const string &s) { return fs::path(s); }
 static string toNative(const fs::path &p) { return p.string(); }
 #endif
+// AIGC end
 
 struct MusicFile {
   string path;

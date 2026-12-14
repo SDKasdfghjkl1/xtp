@@ -67,6 +67,87 @@ unset(CMAKE_POLICY_VERSION_MINIMUM)
 unset(BUILD_SHARED_LIBS)
 unset(BUILD_TESTS)
 
+FetchContent_Declare(
+    sqlite_amalgamation
+    # SQLite 官方 Amalgamation 3.55.0；国内暂无稳定直连镜像，官方源优先
+    URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+        https://ghproxy.net/https://github.com/GNITOAHC/sqlite-amalgamation/releases/download/v3.55.0/sqlite-amalgamation-3550000.zip
+        https://github.com/GNITOAHC/sqlite-amalgamation/releases/download/v3.55.0/sqlite-amalgamation-3550000.zip
+    URL_HASH SHA256=c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
+)
+FetchContent_Declare(
+    sqlite_modern_cpp
+    # GitCode 上的 GitHub 镜像；官方地址 https://github.com/SqliteModernCpp/sqlite_modern_cpp.git
+    GIT_REPOSITORY https://gitcode.com/gh_mirrors/sq/sqlite_modern_cpp.git
+    GIT_TAG v3.2
+    GIT_SHALLOW TRUE
+    # 只取头文件；上游 CMake 会通过 Hunter 拉取 Catch2/sqlite3，这里不使用
+    SOURCE_SUBDIR cmake/xtp-no-sqlite-modern-cpp-cmake
+)
+FetchContent_Declare(
+    nlohmann_json
+    # Gitee 镜像；官方地址 https://github.com/nlohmann/json.git
+    GIT_REPOSITORY https://gitee.com/mirrors/nlohmann-json.git
+    GIT_TAG v3.12.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR cmake/xtp-no-nlohmann-json-cmake
+)
+FetchContent_Declare(
+    platformdirs
+    # 暂无国内镜像，使用官方仓库；v0.1.0
+    GIT_REPOSITORY https://ghproxy.net/https://github.com/jcbhmr/platformdirs-cpp.git
+    GIT_TAG v0.1.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR cmake/xtp-no-platformdirs-cmake
+)
+FetchContent_MakeAvailable(sqlite_amalgamation sqlite_modern_cpp nlohmann_json platformdirs)
+
+# SQLite 官方 Amalgamation 静态库（sqlite_modern_cpp 需要 sqlite3）
+add_library(sqlite3 STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
+add_library(sqlite3::sqlite3 ALIAS sqlite3)
+target_include_directories(sqlite3 PUBLIC ${sqlite_amalgamation_SOURCE_DIR})
+find_package(Threads REQUIRED)
+target_link_libraries(sqlite3 PUBLIC Threads::Threads)
+if(UNIX)
+    target_link_libraries(sqlite3 PUBLIC ${CMAKE_DL_LIBS})
+    if(NOT APPLE)
+        target_link_libraries(sqlite3 PUBLIC m)
+    endif()
+endif()
+
+# SQLiteModernCpp（header-only）
+add_library(sqlite_modern_cpp INTERFACE)
+add_library(sqlite_modern_cpp::sqlite_modern_cpp ALIAS sqlite_modern_cpp)
+target_include_directories(sqlite_modern_cpp INTERFACE ${sqlite_modern_cpp_SOURCE_DIR}/hdr)
+target_link_libraries(sqlite_modern_cpp INTERFACE sqlite3::sqlite3)
+target_compile_features(sqlite_modern_cpp INTERFACE cxx_std_17)
+
+# nlohmann/json（header-only）
+add_library(nlohmann_json INTERFACE)
+add_library(nlohmann_json::nlohmann_json ALIAS nlohmann_json)
+target_include_directories(nlohmann_json INTERFACE ${nlohmann_json_SOURCE_DIR}/include)
+
+# platformdirs-cpp（实现需要 C++20 的 std::format；主程序仍保持 C++17）
+add_library(platformdirs STATIC
+    ${platformdirs_SOURCE_DIR}/src/platformdirs.cpp
+    ${platformdirs_SOURCE_DIR}/src/platformdirs/api.cpp
+    ${platformdirs_SOURCE_DIR}/src/platformdirs/macos.cpp
+    ${platformdirs_SOURCE_DIR}/src/platformdirs/unix.cpp
+    ${platformdirs_SOURCE_DIR}/src/platformdirs/utils.cpp
+    ${platformdirs_SOURCE_DIR}/src/platformdirs/version.cpp
+    ${platformdirs_SOURCE_DIR}/src/platformdirs/windows.cpp
+)
+add_library(platformdirs::platformdirs ALIAS platformdirs)
+target_include_directories(platformdirs PUBLIC ${platformdirs_SOURCE_DIR}/include)
+target_compile_features(platformdirs PRIVATE cxx_std_20)
+target_compile_definitions(platformdirs PRIVATE
+    PROJECT_VERSION="0.1.0"
+    PROJECT_VERSION_MAJOR=0
+    PROJECT_VERSION_MINOR=1
+    PROJECT_VERSION_PATCH=0
+    PROJECT_VERSION_TWEAK=0
+)
+
 FetchContent_MakeAvailable(cava)
 
 # 在本地统一编译 cavacore，避免依赖 cava 自带 CMake 的平台差异
@@ -133,4 +214,7 @@ target_link_libraries(xtp
         bfg::lyra
         cavacore
         tag
+        sqlite_modern_cpp::sqlite_modern_cpp
+        nlohmann_json::nlohmann_json
+        platformdirs::platformdirs
 )
