@@ -105,7 +105,9 @@ bool audioToggle() {
     return true;
   }
 }
+
 size_t ringNum(size_t n, size_t now, int x) {
+  // 数字列表内循环工具
   if (n == 0) {
     return 0;
   }
@@ -113,6 +115,7 @@ size_t ringNum(size_t n, size_t now, int x) {
 }
 
 int main(int argc, char *argv[]) {
+
   // 解析参数
   string cli_opt_music_dir;
   vector<string> cli_default_arg;
@@ -136,6 +139,7 @@ int main(int argc, char *argv[]) {
     cerr << "缺少参数" << endl;
     return 0;
   }
+
   // 解析文件路径
   fs::path f_music_path = cli_default_arg[0];
   if (!fs::exists(f_music_path)) {
@@ -232,6 +236,7 @@ int main(int argc, char *argv[]) {
     }
     return hbox(std::move(v_gauges));
   });
+
   // 歌词
   auto v_lyrics = Renderer([&] {
     const auto &now_play = music_list[play_id].lyrics;
@@ -255,6 +260,7 @@ int main(int argc, char *argv[]) {
     }
     return vbox(std::move(v_lyrics_ros)) | frame;
   });
+
   // 进度条
   auto v_progress_bar = Renderer([&] {
     const auto &play_now = music_list[play_id];
@@ -265,23 +271,43 @@ int main(int argc, char *argv[]) {
     return hbox({text(to_string(data_progress) + "%") | size(WIDTH, EQUAL, 3),
                  gaugeRight(data_progress / 100.0f)});
   });
+
+  // 操作说明弹窗
+  bool show_helper_layer = false;
+  auto v_overlay_helper = [&]() {
+    return vbox({text("操作说明：") | bold,
+                 hbox({text("暂停播放"),
+                       text("<space>") | color(Color::Green)})}) |
+           border | clear_under | center;
+  };
+
   // 布局合并
   auto root_menu = Container::Vertical({v_sidebar, v_control_menu});
   auto v_root = Renderer(root_menu, [&] {
-    return window(
+    auto page = window(
         text("xtp"),
         vbox({hbox({vbox({v_sidebar->Render(), v_control_menu->Render()}),
                     v_music_visible->Render(), v_lyrics->Render()}) |
                   yflex,
               v_progress_bar->Render() | size(HEIGHT, EQUAL, 1)}));
+    if (show_helper_layer) {
+      return dbox({page, v_overlay_helper()});
+    } else {
+      return page;
+    }
   });
   v_root = v_root | CatchEvent([&](Event e) {
              if (e == Event::Character(' ')) {
                audioToggle();
                return true;
              }
+             if (e == Event::Character('?')) {
+               show_helper_layer = !show_helper_layer;
+               return true;
+             }
              return false;
            });
+  // 开启页面循环
   App v_app = App::Fullscreen();
   std::atomic<bool> quit = false;
   std::thread refresh_thread([&] {
