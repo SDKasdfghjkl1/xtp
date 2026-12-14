@@ -21,7 +21,8 @@ namespace fs = filesystem;
 static fs::path fromNative(const string &s) {
   int n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, nullptr, 0);
   wstring w(n > 0 ? n - 1 : 0, L'\0');
-  if (n > 0) MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, w.data(), n);
+  if (n > 0)
+    MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, w.data(), n);
   return fs::path(w);
 }
 
@@ -29,10 +30,12 @@ static fs::path fromNative(const string &s) {
 // ANSI(CP_ACP) 解释路径，所以要转回 ANSI 字节再传给它们。
 static string toNative(const fs::path &p) {
   const wstring w = p.wstring();
-  int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+  int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, nullptr, 0, nullptr,
+                              nullptr);
   string s(n > 0 ? n - 1 : 0, '\0');
   if (n > 0)
-    WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, s.data(), n, nullptr, nullptr);
+    WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, s.data(), n, nullptr,
+                        nullptr);
   return s;
 }
 #else
@@ -88,6 +91,26 @@ void addToMusicList(const fs::path &p) {
   music_list.push_back(t);
 }
 
+// 播放组件初始化
+AudioPlayer audio_player;
+bool song_play_toggle = true;
+bool audioToggle() {
+  if (song_play_toggle) {
+    audio_player.stop();
+    song_play_toggle = false;
+    return false;
+  } else {
+    audio_player.start();
+    song_play_toggle = true;
+    return true;
+  }
+}
+size_t ringNum(size_t n, size_t now, int x) {
+  if (n == 0) {
+    return 0;
+  }
+  return (x + now) % n;
+}
 
 int main(int argc, char *argv[]) {
   // 解析参数
@@ -132,7 +155,6 @@ int main(int argc, char *argv[]) {
 
   // 播放
   size_t play_id = 0;
-  AudioPlayer audio_player;
   if (!music_list.empty()) {
     if (!audio_player.load(music_list[0].path)) {
       cerr << "音频加载失败" << endl;
@@ -170,9 +192,36 @@ int main(int argc, char *argv[]) {
   auto v_song_menu = Container::Vertical(std::move(song_select_buttons));
   auto v_sidebar = Renderer(v_song_menu, [&] {
     return v_song_menu->Render() | yframe | size(WIDTH, ftxui::EQUAL, 30) |
-           border;
+           flex | border;
   });
-  // // 可视化
+
+  // 控制板
+  auto control_menu = Container::Horizontal(
+      {Button(
+           "上一首",
+           [&]() {
+             audio_player.stop();
+             play_id = ringNum(music_list.size(), play_id, -1);
+             audio_player.load(music_list[play_id].path);
+             audio_player.start();
+           },
+           ButtonOption::Ascii()),
+       Button(
+           "暂停/播放", [&]() { audioToggle(); }, ButtonOption::Ascii()),
+       Button(
+           "下一首",
+           [&]() {
+             audio_player.stop();
+             play_id = ringNum(music_list.size(), play_id, 1);
+             audio_player.load(music_list[play_id].path);
+             audio_player.start();
+           },
+           ButtonOption::Ascii())});
+  auto v_control_menu = Renderer(control_menu, [&]() {
+    return control_menu->Render() | size(HEIGHT, EQUAL, 1);
+  });
+
+  // 可视化
   auto v_music_visible = Renderer([&] {
     Elements v_gauges;
     auto data_col = audio_player.getVisualizerBars();
@@ -217,27 +266,21 @@ int main(int argc, char *argv[]) {
                  gaugeRight(data_progress / 100.0f)});
   });
   // 布局合并
-  auto v_root = Renderer(v_sidebar, [&] {
-    return window(text("xtp"),
-                  vbox({hbox({v_sidebar->Render(), v_music_visible->Render(),
-                              v_lyrics->Render()}) |
-                            yflex,
-                        v_progress_bar->Render() | size(HEIGHT, EQUAL, 1)}));
+  auto root_menu = Container::Vertical({v_sidebar, v_control_menu});
+  auto v_root = Renderer(root_menu, [&] {
+    return window(
+        text("xtp"),
+        vbox({hbox({vbox({v_sidebar->Render(), v_control_menu->Render()}),
+                    v_music_visible->Render(), v_lyrics->Render()}) |
+                  yflex,
+              v_progress_bar->Render() | size(HEIGHT, EQUAL, 1)}));
   });
-  bool song_play_toggle = true;
   v_root = v_root | CatchEvent([&](Event e) {
              if (e == Event::Character(' ')) {
-               if (song_play_toggle) {
-                 audio_player.stop();
-                 song_play_toggle = !song_play_toggle;
-               } else {
-                 audio_player.start();
-                 song_play_toggle = !song_play_toggle;
-               }
+               audioToggle();
                return true;
              }
              return false;
-             ;
            });
   App v_app = App::Fullscreen();
   std::atomic<bool> quit = false;
