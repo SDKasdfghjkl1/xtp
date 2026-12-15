@@ -10,3 +10,6 @@ xtp
 build/
 libcavacore.a
 .cache/
+libsqlite3.a
+libplatformdirs.a
+.gitignore
