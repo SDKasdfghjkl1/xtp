@@ -1,6 +1,8 @@
 #include "audio/audio_player.h"
+#include "frames/frames.h"
 #include "lyrc/lyrc.hpp"
 #include <bits/stdc++.h>
+#include <cstdint>
 #include <ftxui/ftxui.hpp>
 #include <lyra/lyra.hpp>
 #include <taglib/fileref.h>
@@ -51,7 +53,7 @@ struct MusicFile {
   string artist = "Unknown";
   string album = "Unknown";
   vector<Lyrc> lyrics;
-  uint length = 0;
+  uint32_t length = 0;
 };
 
 bool f_check_is_music(const fs::path &p) {
@@ -169,6 +171,11 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  // 动画帧保存/回放（本分支功能）
+  FrameRecorder frame_recorder(100);  // 10fps 最多录 100 帧，约 10 秒
+  FramePlayer frame_player;
+  string frame_status;
+
   // TUI
   // 侧边栏
   vector<Component> song_select_buttons;
@@ -229,7 +236,9 @@ int main(int argc, char *argv[]) {
   // 可视化
   auto v_music_visible = Renderer([&] {
     Elements v_gauges;
-    auto data_col = audio_player.getVisualizerBars();
+    // 回放时显示保存过的帧，否则显示当前音频的实时频谱
+    auto data_col = frame_player.active() ? frame_player.bars()
+                                          : audio_player.getVisualizerBars();
     for (float i : data_col) {
       v_gauges.push_back(
           gaugeUp(i) |
@@ -269,7 +278,8 @@ int main(int argc, char *argv[]) {
     if (play_now.length > 0) {
       data_progress = audio_player.getPositionMs() * 100 / play_now.length;
     }
-    return hbox({text(to_string(data_progress) + "%") | size(WIDTH, EQUAL, 3),
+    return hbox({text(frame_status + " ") | color(Color::Yellow),
+                 text(to_string(data_progress) + "%") | size(WIDTH, EQUAL, 3),
                  gaugeRight(data_progress / 100.0f)});
   });
 
@@ -278,7 +288,11 @@ int main(int argc, char *argv[]) {
   auto v_overlay_helper = [&]() {
     return vbox({text("操作说明：") | bold,
                  hbox({text("暂停播放"),
-                       text("<space>") | color(Color::Green)})}) |
+                       text("<space>") | color(Color::Green)}),
+                 hbox({text("录制/停止并保存动画帧"),
+                       text("<F>") | color(Color::Green)}),
+                 hbox({text("回放/停止动画帧"),
+                       text("<R>") | color(Color::Green)})}) |
            border | clear_under | center;
   };
 
@@ -306,14 +320,58 @@ int main(int argc, char *argv[]) {
                show_helper_layer = !show_helper_layer;
                return true;
              }
+             // F：第一次按开始录制，再按一次停止并保存到 frames.txt
+             if (e == Event::Character('f') || e == Event::Character('F')) {
+               if (!frame_recorder.active()) {
+                 frame_recorder.start();
+                 frame_status = "[录制中]";
+               } else {
+                 frame_recorder.stop();
+                 const size_t frames = frame_recorder.count();
+                 if (frames == 0) {
+                   frame_status = "[没有录到帧]";
+                 } else if (frame_recorder.save("frames.txt")) {
+                   frame_status = "[已保存 " + to_string(frames) +
+                                  " 帧到 frames.txt]";
+                 } else {
+                   frame_status = "[保存 frames.txt 失败]";
+                 }
+               }
+               return true;
+             }
+             // R：第一次按加载 frames.txt 并循环回放，再按一次停止
+             if (e == Event::Character('r') || e == Event::Character('R')) {
+               if (frame_player.active()) {
+                 frame_player.stop();
+                 frame_status = "[回放已停止]";
+               } else if (frame_player.load("frames.txt")) {
+                 frame_player.start();
+                 frame_status =
+                     "[回放中，" + to_string(frame_player.count()) + " 帧]";
+               } else {
+                 frame_status = "[回放失败：没有可用的 frames.txt]";
+               }
+               return true;
+             }
              return false;
            });
   // 开启页面循环
   App v_app = App::Fullscreen();
   std::atomic<bool> quit = false;
   std::thread refresh_thread([&] {
+    int frame_tick = 0;
     while (!quit) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      // 每 100ms 采样/推进一次，约 10fps
+      if (++frame_tick >= 10) {
+        frame_tick = 0;
+        if (frame_recorder.active()) {
+          frame_recorder.push(audio_player.getVisualizerBars());
+        }
+        if (frame_player.active()) {
+          frame_player.tick();
+        }
+      }
       v_app.Post(Event::Custom);
     }
   });
