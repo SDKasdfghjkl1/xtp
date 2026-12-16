@@ -32,10 +32,10 @@ FetchContent_Declare(
 FetchContent_Declare(
     taglib
     # 官方发布包，已包含 utfcpp 子模块；源码仓库直接 clone 会缺 3rdparty/utfcpp
-    # 优先走国内 GitHub 加速镜像，官方地址作为回退
-    URL https://ghproxy.net/https://github.com/taglib/taglib/releases/download/v2.3.2/taglib-2.3.2.tar.gz
+    # 官方站优先，GitHub 加速镜像作为回退
+    URL https://taglib.org/releases/taglib-2.3.2.tar.gz
+        https://gh-proxy.com/https://github.com/taglib/taglib/releases/download/v2.3.2/taglib-2.3.2.tar.gz
         https://github.com/taglib/taglib/releases/download/v2.3.2/taglib-2.3.2.tar.gz
-        https://taglib.org/releases/taglib-2.3.2.tar.gz
     URL_HASH SHA256=3ca2d8afaa7f1cf7f6ed10e511ebc368bfacd6dcaa3dbfa690b89e502e8963dc
 )
 FetchContent_Declare(
@@ -94,8 +94,8 @@ FetchContent_Declare(
 )
 FetchContent_Declare(
     platformdirs
-    # 暂无国内镜像，使用官方仓库；v0.1.0
-    GIT_REPOSITORY https://ghproxy.net/https://github.com/jcbhmr/platformdirs-cpp.git
+    # GitHub 加速镜像；官方地址 https://github.com/jcbhmr/platformdirs-cpp.git
+    GIT_REPOSITORY https://gh-proxy.com/https://github.com/jcbhmr/platformdirs-cpp.git
     GIT_TAG v0.1.0
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR cmake/xtp-no-platformdirs-cmake
@@ -163,7 +163,10 @@ set(BUILD_SHARED_LIBS OFF)
 set(BUILD_TESTING OFF)
 set(BUILD_EXAMPLES OFF)
 set(BUILD_BINDINGS OFF)
+# Windows MinGW 下让 TagLib 链接静态 zlib，避免生成的 exe 依赖 libz-1.dll
+set(ZLIB_USE_STATIC_LIBS ON)
 FetchContent_MakeAvailable(taglib)
+unset(ZLIB_USE_STATIC_LIBS)
 unset(BUILD_SHARED_LIBS)
 unset(BUILD_TESTING)
 unset(BUILD_EXAMPLES)

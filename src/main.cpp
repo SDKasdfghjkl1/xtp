@@ -1,6 +1,7 @@
 #include "audio/audio_player.h"
 #include "lyrc/lyrc.hpp"
 #include <bits/stdc++.h>
+#include <cstdint>
 #include <ftxui/ftxui.hpp>
 #include <lyra/lyra.hpp>
 #include <taglib/fileref.h>
@@ -51,7 +52,7 @@ struct MusicFile {
   string artist = "Unknown";
   string album = "Unknown";
   vector<Lyrc> lyrics;
-  uint length = 0;
+  uint32_t length = 0;
 };
 
 bool f_check_is_music(const fs::path &p) {
