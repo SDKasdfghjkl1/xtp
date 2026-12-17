@@ -57,7 +57,7 @@ struct MusicFile {
 };
 
 bool f_check_is_music(const fs::path &p) {
-  TagLib::FileRef file(p.string().c_str());
+  TagLib::FileRef file(toNative(p).c_str());
   if (file.isNull()) {
     return false;
   } else {
@@ -68,7 +68,7 @@ bool f_check_is_music(const fs::path &p) {
 vector<MusicFile> music_list;
 
 void addToMusicList(const fs::path &p) {
-  TagLib::FileRef file(p.string().c_str());
+  TagLib::FileRef file(toNative(p).c_str());
   if (file.isNull()) {
     return;
   }
