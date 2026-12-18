@@ -1,3 +1,4 @@
+#pragma once
 #include <bits/stdc++.h>
 #include <filesystem>
 #include <sqlite_modern_cpp.h>
@@ -11,7 +12,7 @@ private:
 
 public:
   struct PlaylistTable {
-    uint id;
+    uint id; // 1开始
     string name;
     string create_at;
   };
@@ -155,21 +156,25 @@ public:
   // 歌曲id
   optional<Song> getSongById(uint song_id) {
     optional<Song> song;
-    db << "SELECT id, file_path, title, artist, album, lyrics FROM songs WHERE id = ? LIMIT 1;"
+    db << "SELECT id, file_path, title, artist, album, lyrics "
+          "FROM songs WHERE id = ? LIMIT 1;"
        << song_id
-        >> [&](uint id, string file_path, string title, string artist, string album,
-               string lyrics) { song = Song{id, file_path, title, artist, album, lyrics}; };
+       >> [&](uint id, string file_path, string title, string artist,
+              string album, string lyrics) {
+            song = Song{id, file_path, title, artist, album, lyrics};
+          };
     return song;
   }
   // 歌曲路径
   optional<Song> getSongByPath(const string &file_path) {
     optional<Song> song;
-    db << "SELECT id, file_path, title, artist, album, lyrics FROM songs WHERE file_path = ? LIMIT "
-          "1;"
+    db << "SELECT id, file_path, title, artist, album, lyrics "
+          "FROM songs WHERE file_path = ? LIMIT 1;"
        << file_path
-        >> [&](uint id, string path, string title, string artist, string album, string lyrics) {
-      song = Song{id, path, title, artist, album, lyrics};
-    };
+       >> [&](uint id, string path, string title, string artist, string album,
+              string lyrics) {
+            song = Song{id, path, title, artist, album, lyrics};
+          };
     return song;
   }
   // 删除歌曲
@@ -181,5 +186,17 @@ public:
     }
     db << "DELETE FROM songs WHERE id = ?;" << song_id;
     return true;
+  }
+  //默认歌单
+  void ensurePlaylist(uint playlist_id, const string &name = "默认歌单") {
+    uint count = 0;
+    db << "SELECT COUNT(*) FROM playlist WHERE id = ?;" << playlist_id >> count;
+    if (count > 0) {
+      return;
+    }
+    uint name_count = 0;
+    db << "SELECT COUNT(*) FROM playlist WHERE name = ?;" << name >> name_count;
+    string final_name = name_count == 0 ? name : (name + " #" + to_string(playlist_id));
+    db << "INSERT OR IGNORE INTO playlist (id, name) VALUES (?, ?);" << playlist_id << final_name;
   }
 };
