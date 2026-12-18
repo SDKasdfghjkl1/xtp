@@ -1,0 +1,185 @@
+#include <bits/stdc++.h>
+#include <filesystem>
+#include <sqlite_modern_cpp.h>
+using namespace std;
+namespace fs = filesystem;
+using uint = unsigned int;
+
+class PlayLists {
+private:
+  sqlite::database db;
+
+public:
+  struct PlaylistTable {
+    uint id;
+    string name;
+    string create_at;
+  };
+
+  struct Song {
+    uint id;
+    string file_path;
+    string title;
+    string artist;
+    string album;
+    string lyrics = "[]"; // JSON 文本
+  };
+  PlayLists(fs::path database_path) : db(database_path) {
+    db << "PRAGMA foreign_keys = ON;";
+    db << "CREATE TABLE IF NOT EXISTS songs ("
+          "   id          INTEGER PRIMARY KEY AUTOINCREMENT,"
+          "   file_path   TEXT NOT NULL UNIQUE,"
+          "   title       TEXT NOT NULL,"
+          "   artist      TEXT NOT NULL,"
+          "   album       TEXT NOT NULL,"
+          "   lyrics      TEXT NOT NULL DEFAULT '[]',"
+          "   created_at  TEXT NOT NULL DEFAULT (datetime('now')),"
+          "   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))"
+          ");";
+
+    db << "CREATE TABLE IF NOT EXISTS playlist ("
+          "   id          INTEGER PRIMARY KEY AUTOINCREMENT,"
+          "   name        TEXT NOT NULL UNIQUE,"
+          "   created_at  TEXT NOT NULL DEFAULT (datetime('now'))"
+          ");";
+    db << "CREATE TABLE IF NOT EXISTS playlist_songs ("
+          "   playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,"
+          "   song_id     INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,"
+          "   position    INTEGER NOT NULL,"
+          "   added_at    TEXT NOT NULL DEFAULT (datetime('now')),"
+          "   PRIMARY KEY (playlist_id, song_id),"
+          "   UNIQUE (playlist_id, position)"
+          ");";
+    db << "CREATE INDEX IF NOT EXISTS idx_playlist_songs_song ON playlist_songs(song_id);";
+  }
+  // 函数定义部分
+  // 查询歌单表
+  vector<PlaylistTable> getPlaylistTable() {
+    vector<PlaylistTable> tables;
+    db << "SELECT id, name, created_at FROM playlist ORDER BY id;" >>
+        [&](uint id, string name, string create_at) {
+      tables.push_back(PlaylistTable{id, name, create_at});
+    };
+    return tables;
+  }
+  // 创建或查询歌单
+  uint getOrCreatePlaylist(string playlist_name) {
+    db << "INSERT OR IGNORE INTO playlist (name) VALUES (?);" << playlist_name;
+    uint id = 0;
+    db << "SELECT id FROM playlist WHERE name = ? LIMIT 1;" << playlist_name >> id;
+    return id;
+  }
+  //删除歌单
+  bool deletePlaylist(uint playlist_id) {
+    uint count = 0;
+    db << "SELECT COUNT(*) FROM playlist WHERE id = ?;" << playlist_id >> count;
+    if (count == 0) {
+      return false;
+    }
+    db << "DELETE FROM playlist WHERE id = ?;" << playlist_id;
+    return true;
+  }
+  // 将歌曲加入歌单
+  bool addSongToPlaylist(uint playlist_id, uint song_id) {
+    uint count = 0;
+    db << "SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = ? AND song_id = ?;"
+       << playlist_id << song_id
+        >> count;
+    if (count > 0) {
+      return false;
+    } else {
+      db << "INSERT INTO playlist_songs (playlist_id, song_id, position) "
+            "VALUES (?, ?, "
+            "        (SELECT COALESCE(MAX(position), 0) + 1 "
+            "         FROM playlist_songs WHERE playlist_id = ?));"
+         << playlist_id << song_id << playlist_id;
+      return true;
+    }
+  }
+  // 从歌单移除歌曲
+  bool removeSongFromPlaylist(uint playlist_id, uint song_id) {
+    uint count = 0;
+    db << "SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = ? AND song_id = ?;"
+       << playlist_id << song_id
+        >> count;
+    if (count == 0) {
+      return false;
+    } else {
+      db << "DELETE FROM playlist_songs "
+            "WHERE playlist_id = ? AND song_id = ?;"
+         << playlist_id << song_id;
+      return true;
+    }
+  }
+
+  // 添加歌曲
+  uint addSong(const Song &song) {
+    db << "INSERT INTO songs (file_path, title, artist, album, lyrics) "
+          "VALUES (?, ?, ?, ?, ?) "
+          "ON CONFLICT(file_path) DO UPDATE SET "
+          "title = excluded.title, "
+          "artist = excluded.artist, "
+          "album = excluded.album, "
+          "lyrics = excluded.lyrics, "
+          "updated_at = datetime('now');"
+       << song.file_path << song.title << song.artist << song.album << song.lyrics;
+    uint song_id = 0;
+    db << "SELECT id FROM songs WHERE file_path = ? LIMIT 1;" << song.file_path >> song_id;
+    return song_id;
+  }
+  // 歌曲查询
+  // 所有
+  vector<Song> getAllSongs() {
+    vector<Song> songs;
+    db << "SELECT id, file_path, title, artist, album, lyrics FROM songs ORDER BY id;" >>
+        [&](uint id, string file_path, string title, string artist, string album, string lyrics) {
+      songs.push_back(Song{id, file_path, title, artist, album, lyrics});
+    };
+    return songs;
+  }
+  // 歌单id
+  vector<Song> getSongsInPlaylist(uint playlist_id) {
+    vector<Song> songs;
+    db << "SELECT s.id, s.file_path, s.title, s.artist, s.album, s.lyrics "
+          "FROM songs s "
+          "JOIN playlist_songs ps ON ps.song_id = s.id "
+          "WHERE ps.playlist_id = ? "
+          "ORDER BY ps.position;"
+       << playlist_id
+        >>
+        [&](uint id, string file_path, string title, string artist, string album, string lyrics) {
+      songs.push_back(Song{id, file_path, title, artist, album, lyrics});
+    };
+    return songs;
+  }
+  // 歌曲id
+  optional<Song> getSongById(uint song_id) {
+    optional<Song> song;
+    db << "SELECT id, file_path, title, artist, album, lyrics FROM songs WHERE id = ? LIMIT 1;"
+       << song_id
+        >> [&](uint id, string file_path, string title, string artist, string album,
+               string lyrics) { song = Song{id, file_path, title, artist, album, lyrics}; };
+    return song;
+  }
+  // 歌曲路径
+  optional<Song> getSongByPath(const string &file_path) {
+    optional<Song> song;
+    db << "SELECT id, file_path, title, artist, album, lyrics FROM songs WHERE file_path = ? LIMIT "
+          "1;"
+       << file_path
+        >> [&](uint id, string path, string title, string artist, string album, string lyrics) {
+      song = Song{id, path, title, artist, album, lyrics};
+    };
+    return song;
+  }
+  // 删除歌曲
+  bool deleteSong(uint song_id) {
+    uint count = 0;
+    db << "SELECT COUNT(*) FROM songs WHERE id = ?;" << song_id >> count;
+    if (count == 0) {
+      return false;
+    }
+    db << "DELETE FROM songs WHERE id = ?;" << song_id;
+    return true;
+  }
+};

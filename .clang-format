@@ -1,0 +1,22 @@
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++17
+
+IndentWidth: 2
+TabWidth: 2
+ColumnLimit: 100
+ContinuationIndentWidth: 4
+
+# FTXUI 换行体验的关键配置
+BreakBeforeBinaryOperators: NonAssignment
+AlignOperands: DontAlign
+LambdaBodyIndentation: OuterScope
+
+# 固定几个关键默认值，避免不同 clang-format 版本行为漂移
+AlignAfterOpenBracket: Align
+AllowShortLambdasOnASingleLine: All
+PointerAlignment: Right
+SortIncludes: CaseSensitive
+
+# 避免中文注释被重新折行
+ReflowComments: false
