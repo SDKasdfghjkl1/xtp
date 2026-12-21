@@ -1,6 +1,5 @@
 #include "audio/audio.hpp"
 #include "playlists/playlists.hpp"
-#include "frames/frames.h"
 #include "views/play_page.hpp"
 #include "tools/command_line.hpp"
 #include "tools/config.hpp"
@@ -60,50 +59,8 @@ int main(int argc, char *argv[]) {
   // 加载默认歌单
   Audio.load(PlayLists.getSongsInPlaylist(Config.default_playlist), true, 0);
 
-  // 动画帧保存/回放（本分支功能）
-  FrameRecorder frame_recorder(100); // 10fps 最多录 100 帧，约 10 秒
-  FramePlayer frame_player;
-  string frame_status;
-  ViewPagePlay view_page(Audio, Config, frame_player, frame_status);
+  ViewPagePlaying view_page(Audio, Config);
   auto v_root = view_page.load();
-  v_root = v_root | CatchEvent([&](Event e) {
-    if (e == Event::Character(' ')) {
-      Audio.toggle();
-      return true;
-    }
-    // F：第一次按开始录制，再按一次停止并保存到 frames.txt
-    if (e == Event::Character('f') || e == Event::Character('F')) {
-      if (!frame_recorder.active()) {
-        frame_recorder.start();
-        frame_status = "[录制中]";
-      } else {
-        frame_recorder.stop();
-        const size_t frames = frame_recorder.count();
-        if (frames == 0) {
-          frame_status = "[没有录到帧]";
-        } else if (frame_recorder.save("frames.txt")) {
-          frame_status = "[已保存 " + to_string(frames) + " 帧到 frames.txt]";
-        } else {
-          frame_status = "[保存 frames.txt 失败]";
-        }
-      }
-      return true;
-    }
-    // R：第一次按加载 frames.txt 并循环回放，再按一次停止
-    if (e == Event::Character('r') || e == Event::Character('R')) {
-      if (frame_player.active()) {
-        frame_player.stop();
-        frame_status = "[回放已停止]";
-      } else if (frame_player.load("frames.txt")) {
-        frame_player.start();
-        frame_status = "[回放中，" + to_string(frame_player.count()) + " 帧]";
-      } else {
-        frame_status = "[回放失败：没有可用的 frames.txt]";
-      }
-      return true;
-    }
-    return false;
-  });
 
   // 开启页面循环
   ftxui::App v_app = ftxui::App::Fullscreen();
@@ -115,12 +72,7 @@ int main(int argc, char *argv[]) {
       // 约每 100ms 采样/推进一次，约 10fps
       if (++frame_tick >= 3) {
         frame_tick = 0;
-        if (frame_recorder.active()) {
-          frame_recorder.push(Audio.getVisualizerBars());
-        }
-        if (frame_player.active()) {
-          frame_player.tick();
-        }
+        view_page.refreshFrames();
       }
       v_app.Post(ftxui::Event::Custom);
     }
