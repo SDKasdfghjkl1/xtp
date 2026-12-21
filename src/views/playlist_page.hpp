@@ -1,6 +1,5 @@
 #pragma once
 #include "../audio/audio.hpp"
-#include "../frames/frames.h"
 #include "../tools/config.hpp"
 #include "../tools/tools.hpp"
 #include <ftxui/ftxui.hpp>
@@ -9,4 +8,469 @@
 using namespace std;
 using namespace ftxui;
 
-class ViewPagePlaylist{};
+class ViewPagePlaylist {
+private:
+  static constexpr int kSidebarWidth = 32;
+  static constexpr int kDetailWidth = 32;
+  static constexpr int kFallbackSongTextWidth = 24;
+  // 与播放页的滚动槽位错开，避免切换焦点时继承其他列表的滚动进度
+  static constexpr size_t kSidebarScrollSlot = 100000;
+  static constexpr size_t kSongScrollSlot = 200000;
+  static constexpr size_t kHeaderScrollSlot = 300000;
+
+  struct CategoryData {
+    vector<string> names;
+    vector<vector<PlayLists::Song>> songs;
+  };
+
+  Config &config_;
+  PlayLists &playlists_;
+
+  array<CategoryData, 3> categories_;
+  vector<string> category_entries_ = {"歌单", "专辑", "艺术家"};
+  vector<string> sidebar_entries_;
+  vector<string> song_entries_;
+  vector<PlayLists::Song> songs_;
+
+  int category_index_ = 0;
+  int sidebar_selected_ = 0;
+  int song_selected_ = 0;
+  int loaded_category_ = -1;
+  int loaded_sidebar_ = -1;
+
+  Box songs_panel_box_{};
+  string detail_path_;
+  uint detail_duration_ms_ = 0;
+  size_t detail_lyric_lines_ = 0;
+
+  Component category_menu_;
+  Component sidebar_menu_;
+  Component song_menu_;
+  Component top_bar_;
+  Component sidebar_;
+  Component songs_panel_;
+  Component details_;
+  Component root_;
+
+  void loadData() {
+    // 歌单分类：按歌单表顺序列出歌单及其中的歌曲
+    categories_[0] = {};
+    for (const auto &playlist : playlists_.getPlaylistTable()) {
+      const string name = playlist.name.empty() ? "未命名歌单" : playlist.name;
+      categories_[0].names.push_back(name);
+      categories_[0].songs.push_back(playlists_.getSongsInPlaylist(playlist.id));
+    }
+
+    // 专辑 / 艺术家分类：从全部歌曲中按元数据分组
+    const vector<PlayLists::Song> all_songs = playlists_.getAllSongs();
+    auto group_songs = [&](CategoryData &data, const string &fallback,
+                           const function<string(const PlayLists::Song &)> &key_of) {
+      data = {};
+      unordered_map<string, size_t> order;
+      for (const auto &song : all_songs) {
+        string key = key_of(song);
+        if (key.empty()) {
+          key = fallback;
+        }
+        auto it = order.find(key);
+        size_t index = 0;
+        if (it == order.end()) {
+          index = data.names.size();
+          order.emplace(key, index);
+          data.names.push_back(key);
+          data.songs.emplace_back();
+        } else {
+          index = it->second;
+        }
+        data.songs[index].push_back(song);
+      }
+    };
+    group_songs(categories_[1], "未知专辑",
+                [](const PlayLists::Song &song) { return song.album; });
+    group_songs(categories_[2], "未知艺术家",
+                [](const PlayLists::Song &song) { return song.artist; });
+  }
+
+  void clearSongs() {
+    loaded_sidebar_ = -1;
+    song_selected_ = -1;
+    songs_.clear();
+    song_entries_.clear();
+  }
+
+  void rebuildSongs() {
+    if (loaded_category_ < 0 || loaded_category_ >= static_cast<int>(categories_.size()) ||
+        sidebar_selected_ < 0 ||
+        sidebar_selected_ >= static_cast<int>(sidebar_entries_.size())) {
+      clearSongs();
+      return;
+    }
+
+    const auto &groups = categories_[loaded_category_].songs;
+    if (sidebar_selected_ >= static_cast<int>(groups.size())) {
+      clearSongs();
+      return;
+    }
+
+    loaded_sidebar_ = sidebar_selected_;
+    songs_ = groups[sidebar_selected_];
+    song_entries_.clear();
+    song_entries_.reserve(songs_.size());
+    for (const auto &song : songs_) {
+      string label = song.title.empty()
+                         ? fs::path(song.file_path).filename().string()
+                         : song.title;
+      if (!song.artist.empty()) {
+        label += " - " + song.artist;
+      }
+      song_entries_.push_back(std::move(label));
+    }
+    if (song_entries_.empty()) {
+      song_selected_ = -1;
+    } else {
+      song_selected_ = std::clamp(song_selected_, 0,
+                                  static_cast<int>(song_entries_.size()) - 1);
+    }
+  }
+
+  // 将菜单的选择同步到当前分类 / 子类 / 歌曲列表
+  void syncData() {
+    if (category_index_ < 0 || category_index_ >= static_cast<int>(categories_.size())) {
+      category_index_ = 0;
+    }
+
+    if (category_index_ != loaded_category_) {
+      loaded_category_ = category_index_;
+      sidebar_entries_ = categories_[loaded_category_].names;
+      song_selected_ = 0;
+      if (sidebar_entries_.empty()) {
+        sidebar_selected_ = -1;
+        clearSongs();
+      } else {
+        sidebar_selected_ = 0;
+        rebuildSongs();
+      }
+      return;
+    }
+
+    if (sidebar_entries_.empty()) {
+      sidebar_selected_ = -1;
+      if (loaded_sidebar_ != -1) {
+        clearSongs();
+      }
+      return;
+    }
+
+    sidebar_selected_ =
+        std::clamp(sidebar_selected_, 0, static_cast<int>(sidebar_entries_.size()) - 1);
+    if (sidebar_selected_ != loaded_sidebar_) {
+      song_selected_ = 0;
+      rebuildSongs();
+    } else if (song_entries_.empty()) {
+      song_selected_ = -1;
+    } else {
+      song_selected_ =
+          std::clamp(song_selected_, 0, static_cast<int>(song_entries_.size()) - 1);
+    }
+  }
+
+  string currentGroupName() const {
+    if (sidebar_entries_.empty() || sidebar_selected_ < 0 ||
+        sidebar_selected_ >= static_cast<int>(sidebar_entries_.size())) {
+      return "";
+    }
+    return sidebar_entries_[sidebar_selected_];
+  }
+
+  const PlayLists::Song *selectedSong() const {
+    if (songs_.empty() || song_selected_ < 0 ||
+        song_selected_ >= static_cast<int>(songs_.size())) {
+      return nullptr;
+    }
+    return &songs_[song_selected_];
+  }
+
+  int songListTextWidth() const {
+    const int panel_width = songs_panel_box_.x_max - songs_panel_box_.x_min + 1;
+    if (panel_width <= 1) {
+      return kFallbackSongTextWidth;
+    }
+    return std::max(1, panel_width - 2);
+  }
+
+  static string formatDuration(uint duration_ms) {
+    if (duration_ms == 0) {
+      return "未知";
+    }
+    const uint total_seconds = duration_ms / 1000;
+    const uint hours = total_seconds / 3600;
+    const uint minutes = (total_seconds % 3600) / 60;
+    const uint seconds = total_seconds % 60;
+    ostringstream out;
+    if (hours > 0) {
+      out << hours << ':' << setw(2) << setfill('0') << minutes;
+    } else {
+      out << minutes;
+    }
+    out << ':' << setw(2) << setfill('0') << seconds;
+    return out.str();
+  }
+
+  // 按显示宽度切分普通文本（保留显式换行，必要时按字形硬断）
+  static vector<string> wrapDisplayText(const string &content, int max_width) {
+    max_width = std::max(1, max_width);
+    vector<string> result;
+    size_t paragraph_begin = 0;
+    while (true) {
+      const size_t paragraph_end = content.find('\n', paragraph_begin);
+      const string paragraph =
+          content.substr(paragraph_begin, paragraph_end == string::npos
+                                               ? string::npos
+                                               : paragraph_end - paragraph_begin);
+
+      vector<string> glyphs;
+      vector<int> widths;
+      for (auto &glyph : Utf8ToGlyphs(paragraph)) {
+        const int width = string_width(glyph);
+        if (width == 0) {
+          continue;
+        }
+        glyphs.push_back(std::move(glyph));
+        widths.push_back(width);
+      }
+
+      if (glyphs.empty()) {
+        result.emplace_back();
+      } else {
+        size_t line_begin = 0;
+        while (line_begin < glyphs.size()) {
+          int used_width = 0;
+          size_t index = line_begin;
+          while (index < glyphs.size()) {
+            if (index > line_begin && used_width + widths[index] > max_width) {
+              break;
+            }
+            used_width += widths[index];
+            ++index;
+          }
+          size_t line_end = index;
+          while (line_end > line_begin && glyphs[line_end - 1] == " ") {
+            --line_end;
+          }
+          string row;
+          for (size_t i = line_begin; i < line_end; ++i) {
+            row += glyphs[i];
+          }
+          result.push_back(std::move(row));
+          line_begin = index;
+          while (line_begin < glyphs.size() && glyphs[line_begin] == " ") {
+            ++line_begin;
+          }
+        }
+      }
+
+      if (paragraph_end == string::npos) {
+        break;
+      }
+      paragraph_begin = paragraph_end + 1;
+      if (paragraph_begin == content.size()) {
+        result.emplace_back();
+        break;
+      }
+    }
+    if (result.empty()) {
+      result.emplace_back();
+    }
+    return result;
+  }
+
+  Element makeWrappedTitle(const string &content, int width) const {
+    Elements rows;
+    for (const auto &line : wrapDisplayText(content, width)) {
+      rows.push_back(text(line) | bold | color(config_.color_scheme));
+    }
+    return vbox(std::move(rows));
+  }
+
+  Element makeInfoRow(const string &label, const string &value, int width) const {
+    const string prefix = label + "：";
+    const int prefix_width = string_width(prefix);
+    const int value_width = std::max(1, width - prefix_width);
+    const vector<string> lines = wrapDisplayText(value, value_width);
+    const string indent(static_cast<size_t>(std::max(0, prefix_width)), ' ');
+    Elements rows;
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (i == 0) {
+        rows.push_back(hbox({text(prefix) | dim, text(lines[i])}));
+      } else {
+        rows.push_back(hbox({text(indent), text(lines[i])}));
+      }
+    }
+    return vbox(std::move(rows));
+  }
+
+  Component makeCategoryMenu() {
+    MenuOption option = MenuOption::Horizontal();
+    option.entries_option.transform = [this](const EntryState &state) {
+      Element e = text(" " + state.label + " ");
+      if (state.active) {
+        e = e | bold | color(config_.color_scheme);
+      }
+      if (state.focused) {
+        e = e | inverted;
+      }
+      return e;
+    };
+    option.on_change = [this] { syncData(); };
+    return Menu(&category_entries_, &category_index_, option);
+  }
+
+  Component makeSidebarMenu() {
+    MenuOption option = MenuOption::Vertical();
+    option.entries_option.transform = [this](const EntryState &state) {
+      const size_t slot =
+          kSidebarScrollSlot + static_cast<size_t>(std::max(0, state.index));
+      Element e = Tools::makeScrollText(state.label, kSidebarWidth - 2, state.focused,
+                                        slot);
+      if (state.active) {
+        e = e | bold | color(config_.color_scheme);
+      }
+      if (state.focused) {
+        e = e | inverted;
+      }
+      return e;
+    };
+    option.on_change = [this] { syncData(); };
+    return Menu(&sidebar_entries_, &sidebar_selected_, option);
+  }
+
+  Component makeSongMenu() {
+    MenuOption option = MenuOption::Vertical();
+    option.entries_option.transform = [this](const EntryState &state) {
+      const size_t slot = kSongScrollSlot + static_cast<size_t>(std::max(0, state.index));
+      Element e = Tools::makeScrollText(state.label, songListTextWidth(), state.focused,
+                                        slot);
+      if (state.active) {
+        e = e | bold | color(config_.color_scheme);
+      }
+      if (state.focused) {
+        e = e | inverted;
+      }
+      return e;
+    };
+    return Menu(&song_entries_, &song_selected_, option);
+  }
+
+  Component makeTopBar() {
+    return Renderer(category_menu_, [this] {
+      return hbox({
+          text(" 分类：") | bold,
+          category_menu_->Render(),
+          filler(),
+      });
+    });
+  }
+
+  Component makeSidebar() {
+    return Renderer(sidebar_menu_, [this] {
+      if (sidebar_entries_.empty()) {
+        return vbox({text("当前分类暂无内容") | dim | hcenter}) | yframe | yflex | border;
+      }
+      return sidebar_menu_->Render() | yframe | yflex | border;
+    });
+  }
+
+  Component makeSongsPanel() {
+    return Renderer(song_menu_, [this] {
+      const int inner_width = songListTextWidth();
+      Elements rows;
+      if (sidebar_entries_.empty()) {
+        rows.push_back(vbox({text("当前分类暂无内容") | dim | hcenter}) | yframe | yflex);
+      } else {
+        const string count_text = to_string(songs_.size()) + " 首";
+        const int count_width = string_width(count_text);
+        const int title_width = std::max(1, inner_width - count_width - 1);
+        Element title =
+            Tools::makeScrollText(currentGroupName(), title_width, false, kHeaderScrollSlot);
+        rows.push_back(hbox({std::move(title) | bold | color(config_.color_scheme), filler(),
+                             text(count_text) | dim}));
+        rows.push_back(separator());
+        if (songs_.empty()) {
+          rows.push_back(vbox({text("该子类暂无歌曲") | dim | hcenter}) | yframe | yflex);
+        } else {
+          rows.push_back(song_menu_->Render() | yframe | yflex);
+        }
+      }
+      return vbox(std::move(rows)) | border;
+    });
+  }
+
+  Component makeDetails() {
+    return Renderer([this] {
+      const int info_width = kDetailWidth - 2;
+      const PlayLists::Song *song = selectedSong();
+      if (song == nullptr) {
+        detail_path_.clear();
+        return vbox({text("未选择歌曲") | dim | hcenter}) | yframe | yflex | border;
+      }
+
+      if (detail_path_ != song->file_path) {
+        detail_path_ = song->file_path;
+        detail_duration_ms_ = Tools::getSumTimeFromSong(song->file_path);
+        detail_lyric_lines_ = Tools::jsonToLyrics(song->lyrics).size();
+      }
+
+      Elements rows;
+      rows.push_back(text("歌曲详情") | bold | color(config_.color_scheme) | hcenter);
+      rows.push_back(separator());
+      rows.push_back(
+          makeWrappedTitle(song->title.empty() ? "未知歌曲" : song->title, info_width));
+      rows.push_back(makeInfoRow("艺术家",
+                                 song->artist.empty() ? "未知艺术家" : song->artist,
+                                 info_width));
+      rows.push_back(makeInfoRow("专辑", song->album.empty() ? "未知专辑" : song->album,
+                                 info_width));
+      rows.push_back(makeInfoRow("时长", formatDuration(detail_duration_ms_), info_width));
+      rows.push_back(
+          makeInfoRow("歌词", to_string(detail_lyric_lines_) + " 行", info_width));
+      rows.push_back(makeInfoRow("路径", song->file_path, info_width));
+      return vbox(std::move(rows)) | yframe | yflex | border;
+    });
+  }
+
+public:
+  ViewPagePlaylist(Audio &, Config &config, PlayLists &playlists)
+      : config_(config), playlists_(playlists) {
+    loadData();
+
+    category_menu_ = makeCategoryMenu();
+    sidebar_menu_ = makeSidebarMenu();
+    song_menu_ = makeSongMenu();
+    syncData();
+
+    top_bar_ = makeTopBar();
+    sidebar_ = makeSidebar();
+    songs_panel_ = makeSongsPanel();
+    details_ = makeDetails();
+
+    auto content_menu = Container::Horizontal({sidebar_, songs_panel_});
+    auto root_menu = Container::Vertical({top_bar_, content_menu});
+    root_ = Renderer(root_menu, [this] {
+      syncData();
+      auto top_bar = top_bar_->Render() | size(HEIGHT, EQUAL, 1);
+      auto content_row = hbox({
+                              sidebar_->Render() | size(WIDTH, EQUAL, kSidebarWidth),
+                              songs_panel_->Render() | xflex | reflect(songs_panel_box_),
+                              details_->Render() | size(WIDTH, EQUAL, kDetailWidth),
+                          }) |
+                          yflex;
+      return window(text("xtp - 歌单"), vbox({
+                                           std::move(top_bar),
+                                           separator(),
+                                           std::move(content_row),
+                                       }));
+    });
+  }
+
+  Component load() { return root_; }
+};

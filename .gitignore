@@ -13,3 +13,4 @@ libcavacore.a
 libsqlite3.a
 libplatformdirs.a
 .gitignore
+.agent/
