@@ -1,6 +1,6 @@
 #include "audio/audio.hpp"
 #include "playlists/playlists.hpp"
-#include "views/play_page.hpp"
+#include "views/page_manager.hpp"
 #include "tools/command_line.hpp"
 #include "tools/config.hpp"
 #include "tools/tools.hpp"
@@ -59,26 +59,7 @@ int main(int argc, char *argv[]) {
   // 加载默认歌单
   Audio.load(PlayLists.getSongsInPlaylist(Config.default_playlist), true, 0);
 
-  ViewPagePlaying view_page(Audio, Config);
-  auto v_root = view_page.load();
-
-  // 开启页面循环
-  ftxui::App v_app = ftxui::App::Fullscreen();
-  std::atomic<bool> quit = false;
-  std::thread refresh_thread([&] {
-    int frame_tick = 0;
-    while (!quit) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(33));
-      // 约每 100ms 采样/推进一次，约 10fps
-      if (++frame_tick >= 3) {
-        frame_tick = 0;
-        view_page.refreshFrames();
-      }
-      v_app.Post(ftxui::Event::Custom);
-    }
-  });
-  v_app.Loop(v_root);
-  quit = true;
-  refresh_thread.join();
+  // 创建页面并开启页面循环
+  ViewPageManager::run(Audio, Config, PlayLists);
   return 0;
 }
