@@ -62,17 +62,17 @@ public:
     std::thread refresh_thread([&] {
       int frame_tick = 0;
       while (!quit) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        std::this_thread::sleep_for(std::chrono::milliseconds(33));
         // 约每 100ms 采样/推进一次，约 10fps
         if (++frame_tick >= 3) {
           frame_tick = 0;
           refreshFrames();
           // 播放页需要实时刷新频谱；歌单页内容静态，不再定时重绘
           // （持续重绘会让中文输入法候选框闪烁）
+        }
           if (visible_page_.load() == static_cast<int>(Page::Playing)) {
             app.Post(ftxui::Event::Custom);
           }
-        }
       }
     });
     app.Loop(root_);
