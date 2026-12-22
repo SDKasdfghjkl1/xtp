@@ -24,7 +24,7 @@ public:
     string artist;
     string album;
     string lyrics = "[]"; // JSON 文本
-    string genre = "";    // 风格（搜索用）
+    string tags = "[]";   // 标签（JSON 文本）
   };
   static string utf8Path(const fs::path& p) {
 #ifdef _WIN32
@@ -42,17 +42,24 @@ public:
           "   title       TEXT NOT NULL,"
           "   artist      TEXT NOT NULL,"
           "   album       TEXT NOT NULL,"
-          "   genre       TEXT NOT NULL DEFAULT '',"
+          "   tags        TEXT NOT NULL DEFAULT '[]',"
           "   lyrics      TEXT NOT NULL DEFAULT '[]',"
           "   created_at  TEXT NOT NULL DEFAULT (datetime('now')),"
           "   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))"
           ");";
 
-    // 兼容旧数据库：老版本 songs 表没有 genre 列时补上
+    // 兼容旧数据库：移除旧版 songs 表的 genre 列
     int has_genre = 0;
     db << "SELECT COUNT(*) FROM pragma_table_info('songs') WHERE name = 'genre';" >> has_genre;
-    if (has_genre == 0) {
-      db << "ALTER TABLE songs ADD COLUMN genre TEXT NOT NULL DEFAULT '';";
+    if (has_genre > 0) {
+      db << "ALTER TABLE songs DROP COLUMN genre;";
+    }
+
+    // 兼容旧数据库：老版本 songs 表没有 tags 列时补上
+    int has_tags = 0;
+    db << "SELECT COUNT(*) FROM pragma_table_info('songs') WHERE name = 'tags';" >> has_tags;
+    if (has_tags == 0) {
+      db << "ALTER TABLE songs ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';";
     }
 
     db << "CREATE TABLE IF NOT EXISTS playlist ("
@@ -129,19 +136,36 @@ public:
       return true;
     }
   }
+  // 更新歌单中歌曲顺序
+  bool updatePlaylistOrder(uint playlist_id, const vector<uint> &song_ids) {
+    db << "BEGIN TRANSACTION;";
+    try {
+      db << "UPDATE playlist_songs SET position = -position WHERE playlist_id = ?;"
+         << playlist_id;
+      for (size_t i = 0; i < song_ids.size(); ++i) {
+        db << "UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?;"
+           << static_cast<int>(i + 1) << playlist_id << song_ids[i];
+      }
+      db << "COMMIT;";
+      return true;
+    } catch (...) {
+      db << "ROLLBACK;";
+      return false;
+    }
+  }
 
   // 添加歌曲
   uint addSong(const Song &song) {
-    db << "INSERT INTO songs (file_path, title, artist, album, genre, lyrics) "
+    db << "INSERT INTO songs (file_path, title, artist, album, tags, lyrics) "
           "VALUES (?, ?, ?, ?, ?, ?) "
           "ON CONFLICT(file_path) DO UPDATE SET "
           "title = excluded.title, "
           "artist = excluded.artist, "
           "album = excluded.album, "
-          "genre = excluded.genre, "
+          "tags = excluded.tags, "
           "lyrics = excluded.lyrics, "
           "updated_at = datetime('now');"
-       << song.file_path << song.title << song.artist << song.album << song.genre << song.lyrics;
+       << song.file_path << song.title << song.artist << song.album << song.tags << song.lyrics;
     uint song_id = 0;
     db << "SELECT id FROM songs WHERE file_path = ? LIMIT 1;" << song.file_path >> song_id;
     return song_id;
@@ -150,14 +174,14 @@ public:
   // 所有
   vector<Song> getAllSongs() {
     vector<Song> songs;
-    db << "SELECT id, file_path, title, artist, album, lyrics, genre FROM songs ORDER BY id;" >>
+    db << "SELECT id, file_path, title, artist, album, lyrics, tags FROM songs ORDER BY id;" >>
         [&](uint id, string file_path, string title, string artist, string album, string lyrics,
-            string genre) {
-      songs.push_back(Song{id, file_path, title, artist, album, lyrics, genre});
+            string tags) {
+      songs.push_back(Song{id, file_path, title, artist, album, lyrics, tags});
     };
     return songs;
   }
-  // 按关键词搜索全部歌曲：歌名 / 歌手 / 专辑 / 风格（忽略英文大小写）
+  // 按关键词搜索全部歌曲：歌名 / 歌手 / 专辑（忽略英文大小写）
   vector<Song> searchSongs(const string &keyword) {
     vector<Song> all = getAllSongs();
     string needle = keyword;
@@ -179,8 +203,7 @@ public:
     needle = lower(needle);
     vector<Song> result;
     for (const auto &song : all) {
-      const string haystack =
-          lower(song.title + " " + song.artist + " " + song.album + " " + song.genre);
+      const string haystack = lower(song.title + " " + song.artist + " " + song.album);
       if (haystack.find(needle) != string::npos) {
         result.push_back(song);
       }
@@ -190,7 +213,7 @@ public:
   // 歌单id
   vector<Song> getSongsInPlaylist(uint playlist_id) {
     vector<Song> songs;
-    db << "SELECT s.id, s.file_path, s.title, s.artist, s.album, s.lyrics, s.genre "
+    db << "SELECT s.id, s.file_path, s.title, s.artist, s.album, s.lyrics, s.tags "
           "FROM songs s "
           "JOIN playlist_songs ps ON ps.song_id = s.id "
           "WHERE ps.playlist_id = ? "
@@ -198,32 +221,32 @@ public:
        << playlist_id
         >>
         [&](uint id, string file_path, string title, string artist, string album, string lyrics,
-            string genre) {
-      songs.push_back(Song{id, file_path, title, artist, album, lyrics, genre});
+            string tags) {
+      songs.push_back(Song{id, file_path, title, artist, album, lyrics, tags});
     };
     return songs;
   }
   // 歌曲id
   optional<Song> getSongById(uint song_id) {
     optional<Song> song;
-    db << "SELECT id, file_path, title, artist, album, lyrics, genre "
+    db << "SELECT id, file_path, title, artist, album, lyrics, tags "
           "FROM songs WHERE id = ? LIMIT 1;"
        << song_id
        >> [&](uint id, string file_path, string title, string artist,
-              string album, string lyrics, string genre) {
-            song = Song{id, file_path, title, artist, album, lyrics, genre};
+              string album, string lyrics, string tags) {
+            song = Song{id, file_path, title, artist, album, lyrics, tags};
           };
     return song;
   }
   // 歌曲路径
   optional<Song> getSongByPath(const string &file_path) {
     optional<Song> song;
-    db << "SELECT id, file_path, title, artist, album, lyrics, genre "
+    db << "SELECT id, file_path, title, artist, album, lyrics, tags "
           "FROM songs WHERE file_path = ? LIMIT 1;"
        << file_path
        >> [&](uint id, string path, string title, string artist, string album,
-              string lyrics, string genre) {
-            song = Song{id, path, title, artist, album, lyrics, genre};
+              string lyrics, string tags) {
+            song = Song{id, path, title, artist, album, lyrics, tags};
           };
     return song;
   }

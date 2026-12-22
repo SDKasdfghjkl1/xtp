@@ -25,7 +25,8 @@ private:
 
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
-      : playing_page_(audio, config), playlist_page_(audio, config, playlists) {
+      : playing_page_(audio, config),
+        playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
     Component tabs =
         Container::Tab({playing_page_.load(), playlist_page_.load()}, &active_page_);
     root_ = tabs | CatchEvent([this](Event e) {
@@ -61,7 +62,7 @@ public:
     std::thread refresh_thread([&] {
       int frame_tick = 0;
       while (!quit) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(33));
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
         // 约每 100ms 采样/推进一次，约 10fps
         if (++frame_tick >= 3) {
           frame_tick = 0;
