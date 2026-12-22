@@ -25,7 +25,15 @@ public:
     string album;
     string lyrics = "[]"; // JSON 文本
   };
-  PlayLists(fs::path database_path) : db(database_path) {
+  static string utf8Path(const fs::path& p) {
+#ifdef _WIN32
+    auto u8 = p.u8string();
+    return string(reinterpret_cast<const char*>(u8.data()), u8.size());
+#else
+    return p.string();
+#endif
+  }
+  PlayLists(fs::path database_path) : db(utf8Path(database_path)) {
     db << "PRAGMA foreign_keys = ON;";
     db << "CREATE TABLE IF NOT EXISTS songs ("
           "   id          INTEGER PRIMARY KEY AUTOINCREMENT,"
