@@ -26,10 +26,24 @@ private:
   Component progress_bar_;
   Component root_;
 
+  static constexpr float kSpeedSteps[3] = {1.0f, 1.5f, 2.0f};
+
   string duration_path_;
   uint duration_ms_ = 0;
   string lyrics_source_;
   vector<Lyrc> lyric_lines_;
+
+  void cycleSpeed(int dir) {
+    int idx = 0;
+    for (int i = 0; i < 3; ++i) {
+      if (std::fabs(audio_.speed - kSpeedSteps[i]) < 0.01f) {
+        idx = i;
+        break;
+      }
+    }
+    idx = (idx + dir + 3) % 3;
+    audio_.setSpeed(kSpeedSteps[idx]);
+  }
 
   Component makeSidebar() {
     vector<Component> buttons;
@@ -117,7 +131,10 @@ private:
   Component makeProgressBar() {
     return Renderer([&] {
       if (audio_.music_list.empty() || audio_.playid >= audio_.music_list.size()) {
+        char speed_buf[32];
+        snprintf(speed_buf, sizeof(speed_buf), " 速度:%.1fx(+/-) ", audio_.speed);
         return hbox({text(frame_status_ + " ") | color(Color::Yellow),
+                     text(speed_buf) | color(Color::Cyan),
                      text("0%") | size(WIDTH, EQUAL, 3), gaugeRight(0)});
       }
 
@@ -132,7 +149,10 @@ private:
         data_progress = static_cast<int>(audio_.getPositionMs() * 100.0f / duration_ms_);
         data_progress = std::clamp(data_progress, 0, 100);
       }
+      char speed_buf[32];
+      snprintf(speed_buf, sizeof(speed_buf), " 速度:%.1fx(+/-) ", audio_.speed);
       return hbox({text(frame_status_ + " ") | color(Color::Yellow),
+                   text(speed_buf) | color(Color::Cyan),
                    text(to_string(data_progress) + "%") | size(WIDTH, EQUAL, 3),
                    gaugeRight(data_progress / 100.0f)});
     });
@@ -161,6 +181,15 @@ public:
     root_ = root_ | CatchEvent([this](Event e) {
       if (e == Event::Character(' ')) {
         audio_.toggle();
+        return true;
+      }
+      // +/-：在 1.0x / 1.5x / 2.0x 之间切换播放倍速
+      if (e == Event::Character('+') || e == Event::Character('=')) {
+        cycleSpeed(1);
+        return true;
+      }
+      if (e == Event::Character('-') || e == Event::Character('_')) {
+        cycleSpeed(-1);
         return true;
       }
       // F：第一次按开始录制，再按一次停止并保存到 frames.txt
