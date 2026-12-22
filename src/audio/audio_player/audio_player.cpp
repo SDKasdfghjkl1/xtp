@@ -4,6 +4,7 @@ extern "C" {
 #include <cavacore.h>
 }
 #include "audio_player.h"
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <vector>
@@ -21,6 +22,18 @@ static std::wstring utf8ToWide(const std::string& s) {
     return w;
 }
 #endif
+// 按输出声道数和采样率打开解码器；两个为 0 时使用文件原始参数
+static ma_result openDecoder(const string& file, ma_uint32 outputChannels,
+                             ma_uint32 outputSampleRate, ma_decoder* dec) {
+    ma_decoder_config cfg =
+        ma_decoder_config_init(ma_format_f32, outputChannels, outputSampleRate);
+#ifdef _WIN32
+    std::wstring widePath = utf8ToWide(file);
+    return ma_decoder_init_file_w(widePath.c_str(), &cfg, dec);
+#else
+    return ma_decoder_init_file(file.c_str(), &cfg, dec);
+#endif
+}
 struct AudioPlayer::Impl {
     ma_decoder dec{};
     ma_device dev{};
@@ -30,6 +43,10 @@ struct AudioPlayer::Impl {
     vector<float> bars;   // 界面
     mutex m;
     uint32_t pos = 0;
+    float speed = 1.0f;
+    ma_uint32 source_rate = 0;
+    ma_uint32 source_channels = 0;
+    string file;
     bool loaded = false;
     bool playing = false;
    static void onAudio(ma_device* d, void* output, const void*, ma_uint32 frames) {
@@ -67,17 +84,19 @@ bool AudioPlayer::load(const string& file, int numBars) {
     // 清上首
     if (impl_->plan) { cava_destroy(impl_->plan); free(impl_->plan); impl_->plan = nullptr; }
     if (impl_->loaded) { ma_decoder_uninit(&impl_->dec); impl_->loaded = false; }
-    // 打 W Jian
-    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
-#ifdef _WIN32
-    std::wstring widePath = utf8ToWide(file);
-    ma_result initResult = ma_decoder_init_file_w(widePath.c_str(), &cfg, &impl_->dec);
-#else
-    ma_result initResult = ma_decoder_init_file(file.c_str(), &cfg, &impl_->dec);
-#endif
-    if (initResult != MA_SUCCESS) return false;
+    // 先以原始采样率打开一次，记录文件原始采样率
+    if (openDecoder(file, 0, 0, &impl_->dec) != MA_SUCCESS) return false;
+    const ma_uint32 native_rate = impl_->dec.outputSampleRate;
+    const ma_uint32 native_channels = impl_->dec.outputChannels;
+    // 按倍速设置解码器输出采样率（重采样即变速，会变调）
+    if (impl_->speed != 1.0f) {
+        ma_uint32 out_rate = (ma_uint32)(native_rate / impl_->speed + 0.5f);
+        if (out_rate < 1000) out_rate = 1000;
+        ma_decoder_uninit(&impl_->dec);
+        if (openDecoder(file, native_channels, out_rate, &impl_->dec) != MA_SUCCESS) return false;
+    }
     // 初始ca
-    impl_->plan = cava_init(numBars, impl_->dec.outputSampleRate, impl_->dec.outputChannels,
+    impl_->plan = cava_init(numBars, native_rate, native_channels,
                             1, 0.77, 50, 10000);
     if (!impl_->plan || impl_->plan->status) {
         free(impl_->plan); impl_->plan = nullptr;
@@ -88,6 +107,9 @@ bool AudioPlayer::load(const string& file, int numBars) {
     impl_->out.resize(impl_->plan->number_of_bars * impl_->plan->audio_channels);
     impl_->in.resize(impl_->plan->input_buffer_size);
     impl_->pos = 0;
+    impl_->source_rate = native_rate;
+    impl_->source_channels = native_channels;
+    impl_->file = file;
     impl_->loaded = true;
     return true;}
 bool AudioPlayer::start() {
@@ -95,7 +117,8 @@ bool AudioPlayer::start() {
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format   = ma_format_f32;
     cfg.playback.channels = impl_->dec.outputChannels;
-    cfg.sampleRate        = impl_->dec.outputSampleRate;
+    // 设备用原始采样率播放，解码器输出用原始采样率/倍速，实现变速
+    cfg.sampleRate        = impl_->source_rate;
     cfg.dataCallback      = Impl::onAudio;
     cfg.pUserData         = impl_.get();
     if (ma_device_init(nullptr, &cfg, &impl_->dev) != MA_SUCCESS) return false;
@@ -106,6 +129,47 @@ bool AudioPlayer::start() {
     return true;}
 void AudioPlayer::stop() {
     if (impl_->playing) { ma_device_uninit(&impl_->dev); impl_->playing = false; }
+}
+bool AudioPlayer::setSpeed(float speed) {
+    if (speed < 0.5f) speed = 0.5f;
+    if (speed > 3.0f) speed = 3.0f;
+    if (std::fabs(speed - impl_->speed) < 0.001f) return true;
+    const bool was_playing = impl_->playing;
+    uint32_t position = 0;
+    if (impl_->loaded) {
+        lock_guard<mutex> lk(impl_->m);
+        position = impl_->pos;
+    }
+    if (was_playing) stop();
+    const float old_speed = impl_->speed;
+    impl_->speed = speed;
+    if (!impl_->loaded) return true;
+    const string file = impl_->file;
+    const ma_uint32 source_rate = impl_->source_rate;
+    const ma_uint32 source_channels = impl_->source_channels;
+    ma_uint32 out_rate = (ma_uint32)(source_rate / speed + 0.5f);
+    if (out_rate < 1000) out_rate = 1000;
+    ma_decoder_uninit(&impl_->dec);
+    if (openDecoder(file, source_channels, out_rate, &impl_->dec) != MA_SUCCESS) {
+        ma_uint32 restore_rate = (ma_uint32)(source_rate / old_speed + 0.5f);
+        if (restore_rate < 1000) restore_rate = 1000;
+        openDecoder(file, source_channels, restore_rate, &impl_->dec);
+        impl_->speed = old_speed;
+        if (was_playing) start();
+        return false;
+    }
+    // 保持原来的播放位置（按新的输出采样率换算帧数）
+    ma_uint64 target = (ma_uint64)((double)position / 1000.0 * impl_->dec.outputSampleRate);
+    ma_decoder_seek_to_pcm_frame(&impl_->dec, target);
+    {
+        lock_guard<mutex> lk(impl_->m);
+        impl_->pos = position;
+    }
+    if (was_playing) return start();
+    return true;
+}
+float AudioPlayer::getSpeed() const {
+    return impl_->speed;
 }
 vector<float> AudioPlayer::getVisualizerBars() const {
     lock_guard<mutex> lk(impl_->m);
