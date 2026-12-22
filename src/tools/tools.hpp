@@ -17,7 +17,8 @@ inline bool isMusic(const fs::path &p) {
 }
 inline PlayLists::Song pathToSong(fs::path path) {
   PlayLists::Song t;
-  t.file_path = path.string();
+  // 统一存成绝对路径 + 正斜杠，避免 C:\... 与 C:/... 被当成两首歌重复入库
+  t.file_path = fs::absolute(path).lexically_normal().generic_string();
   t.title = path.filename().string();
 
   TagLib::FileRef file(path.c_str());
