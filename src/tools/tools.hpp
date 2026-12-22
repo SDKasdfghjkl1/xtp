@@ -32,6 +32,7 @@ inline PlayLists::Song pathToSong(fs::path path) {
     }
     t.artist = tag->artist().to8Bit(true);
     t.album = tag->album().to8Bit(true);
+    t.genre = tag->genre().to8Bit(true);
   }
 
   json lyrics = json::array();

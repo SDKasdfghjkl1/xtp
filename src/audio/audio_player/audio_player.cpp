@@ -7,7 +7,20 @@ extern "C" {
 #include <cstdlib>
 #include <mutex>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 using namespace std;
+#ifdef _WIN32
+static std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (len <= 0) return std::wstring();
+    std::wstring w((size_t)len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], len);
+    return w;
+}
+#endif
 struct AudioPlayer::Impl {
     ma_decoder dec{};
     ma_device dev{};
@@ -56,7 +69,13 @@ bool AudioPlayer::load(const string& file, int numBars) {
     if (impl_->loaded) { ma_decoder_uninit(&impl_->dec); impl_->loaded = false; }
     // 打 W Jian
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
-    if (ma_decoder_init_file(file.c_str(), &cfg, &impl_->dec) != MA_SUCCESS) return false;
+#ifdef _WIN32
+    std::wstring widePath = utf8ToWide(file);
+    ma_result initResult = ma_decoder_init_file_w(widePath.c_str(), &cfg, &impl_->dec);
+#else
+    ma_result initResult = ma_decoder_init_file(file.c_str(), &cfg, &impl_->dec);
+#endif
+    if (initResult != MA_SUCCESS) return false;
     // 初始ca
     impl_->plan = cava_init(numBars, impl_->dec.outputSampleRate, impl_->dec.outputChannels,
                             1, 0.77, 50, 10000);

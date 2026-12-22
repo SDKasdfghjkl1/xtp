@@ -18,6 +18,7 @@ public:
 
 private:
   int active_page_ = static_cast<int>(Page::Playing);
+  std::atomic<int> visible_page_{static_cast<int>(Page::Playing)};
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
   Component root_;
@@ -41,7 +42,10 @@ public:
     });
   }
 
-  void switchTo(Page page) { active_page_ = static_cast<int>(page); }
+  void switchTo(Page page) {
+    active_page_ = static_cast<int>(page);
+    visible_page_.store(active_page_);
+  }
 
   // 刷新线程约 10fps 调用：播放页帧逻辑不因切页而停止，歌单页可选刷新
   void refreshFrames() {
@@ -62,8 +66,12 @@ public:
         if (++frame_tick >= 3) {
           frame_tick = 0;
           refreshFrames();
+          // 播放页需要实时刷新频谱；歌单页内容静态，不再定时重绘
+          // （持续重绘会让中文输入法候选框闪烁）
+          if (visible_page_.load() == static_cast<int>(Page::Playing)) {
+            app.Post(ftxui::Event::Custom);
+          }
         }
-        app.Post(ftxui::Event::Custom);
       }
     });
     app.Loop(root_);
