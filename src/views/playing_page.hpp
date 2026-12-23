@@ -20,6 +20,9 @@ private:
   string frame_status_;
 
   Component sidebar_;
+  Component sidebar_buttons_;
+  vector<uint> sidebar_song_ids_;
+  int sidebar_selected_ = 0;
   Component control_bar_;
   Component visible_bar_;
   Component lyrics_;
@@ -45,14 +48,19 @@ private:
     audio_.setSpeed(kSpeedSteps[idx]);
   }
 
-  Component makeSidebar() {
+  void rebuildSidebar() {
+    sidebar_song_ids_.clear();
+    sidebar_song_ids_.reserve(audio_.music_list.size());
+    for (const auto &song : audio_.music_list) {
+      sidebar_song_ids_.push_back(song.id);
+    }
     vector<Component> buttons;
     if (audio_.music_list.empty()) {
       buttons.push_back(Button("无播放列表", [] {}, ButtonOption::Ascii()));
     } else {
       for (size_t i = 0; i < audio_.music_list.size(); ++i) {
         ButtonOption button_option = ButtonOption::Ascii();
-        button_option.transform = [&, i](const EntryState &state) {
+        button_option.transform = [this, i](const EntryState &state) {
           Element e = Tools::makeScrollText(state.label, kSidebarWidth - 2,
                                             state.focused, i);
           if (i == audio_.playid) {
@@ -63,15 +71,45 @@ private:
           }
           return e;
         };
-        buttons.push_back(Button(audio_.music_list[i].title, [&, i] {
+        buttons.push_back(Button(audio_.music_list[i].title, [this, i] {
           audio_.switchById(static_cast<uint>(i));
         }, button_option));
       }
     }
-    Component buttons_menu = Container::Vertical(std::move(buttons));
-    return Renderer(buttons_menu, [buttons_menu]() {
-      return buttons_menu->Render() | yframe | yflex | border;
-    });
+
+    if (audio_.music_list.empty()) {
+      sidebar_selected_ = 0;
+    } else {
+      sidebar_selected_ = std::clamp(
+          static_cast<int>(audio_.playid), 0,
+          static_cast<int>(audio_.music_list.size()) - 1);
+    }
+    sidebar_buttons_ = Container::Vertical(std::move(buttons), &sidebar_selected_);
+    if (!sidebar_) {
+      sidebar_ = Renderer(sidebar_buttons_, [this] {
+        return sidebar_buttons_->Render() | yframe | yflex | border;
+      });
+    } else {
+      sidebar_->DetachAllChildren();
+      sidebar_->Add(sidebar_buttons_);
+    }
+  }
+
+  void syncSidebar() {
+    if (sidebar_buttons_ &&
+        sidebar_song_ids_.size() == audio_.music_list.size()) {
+      bool same = true;
+      for (size_t i = 0; i < sidebar_song_ids_.size(); ++i) {
+        if (sidebar_song_ids_[i] != audio_.music_list[i].id) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        return;
+      }
+    }
+    rebuildSidebar();
   }
 
   Component makeControlBar() {
@@ -160,7 +198,7 @@ private:
 
 public:
   ViewPagePlaying(Audio &audio, Config &config) : audio_(audio), config_(config) {
-    sidebar_ = makeSidebar();
+    syncSidebar();
     control_bar_ = makeControlBar();
     visible_bar_ = makeVisibleBar();
     lyrics_ = makeLyricsShow();
@@ -168,6 +206,7 @@ public:
 
     auto root_menu = Container::Vertical({sidebar_, control_bar_});
     root_ = Renderer(root_menu, [&] {
+      syncSidebar();
       auto sidebar_column =
           vbox({sidebar_->Render(), control_bar_->Render()}) | size(WIDTH, EQUAL, kSidebarWidth);
       auto visualizer_column = visible_bar_->Render() | xflex;

@@ -25,7 +25,8 @@ private:
 
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
-      : playing_page_(audio, config), playlist_page_(audio, config, playlists) {
+      : playing_page_(audio, config),
+        playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
     Component tabs =
         Container::Tab({playing_page_.load(), playlist_page_.load()}, &active_page_);
     root_ = tabs | CatchEvent([this](Event e) {
@@ -68,10 +69,10 @@ public:
           refreshFrames();
           // 播放页需要实时刷新频谱；歌单页内容静态，不再定时重绘
           // （持续重绘会让中文输入法候选框闪烁）
+        }
           if (visible_page_.load() == static_cast<int>(Page::Playing)) {
             app.Post(ftxui::Event::Custom);
           }
-        }
       }
     });
     app.Loop(root_);
