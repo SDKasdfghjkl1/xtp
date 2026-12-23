@@ -44,7 +44,7 @@ private:
           {"/", "搜索歌名 / 歌手 / 专辑（歌单页）"},
           {"F1 / F2", "播放页 / 歌单页"},
           {"q", "退出播放器（搜索输入时先按 Esc）"},
-          {"?", "打开 / 关闭本帮助"},
+          {"h", "打开 / 关闭本帮助"},
       };
       Elements lines;
       lines.push_back(hbox({text("快捷键") | bold | size(WIDTH, EQUAL, 10),
@@ -56,7 +56,7 @@ private:
                               text(row.second)}));
       }
       lines.push_back(separator());
-      lines.push_back(text("按 ? / Esc / Enter / q 或点击任意处关闭") | dim | hcenter);
+      lines.push_back(text("按 h / Esc / Enter / q 或点击任意处关闭") | dim | hcenter);
       return window(text("快捷键帮助"), vbox(std::move(lines))) |
              bgcolor(Color::Black) | size(WIDTH, LESS_THAN, 72) | center;
     });
@@ -76,18 +76,20 @@ public:
         audio_.handleTrackFinished();
         return false;
       }
-      // ?：打开/关闭快捷键帮助（搜索输入中不拦截，让 ? 作为普通字符输入）
+      // h：打开/关闭快捷键帮助（搜索输入中不拦截，让 h 作为普通字符输入）
       const bool typing_in_search =
           active_page_ == static_cast<int>(Page::Playlist) &&
           playlist_page_.isSearchInputActive();
-      if (e == Event::Character('?') && !typing_in_search) {
+      if ((e == Event::Character('h') || e == Event::Character('H')) &&
+          !typing_in_search) {
         help_visible_ = !help_visible_;
         return true;
       }
       if (help_visible_) {
         if (e == Event::Escape || e == Event::Return ||
             e == Event::Character('q') || e == Event::Character('Q') ||
-            e == Event::Character(' ') || e == Event::Character('?')) {
+            e == Event::Character(' ') || e == Event::Character('h') ||
+            e == Event::Character('H')) {
           help_visible_ = false;
           return true;
         }
