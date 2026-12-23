@@ -22,6 +22,7 @@ private:
 public:
   uint playid = 0;
   bool is_playing = false;
+  float speed = 1.0f;
   vector<PlayLists::Song> music_list;
 
   bool toggle() {
@@ -93,4 +94,11 @@ public:
 
   vector<float> getVisualizerBars() { return core_.getVisualizerBars(); }
   float getPositionMs() { return core_.getPositionMs(); }
+  bool setSpeed(float s) {
+    if (!core_.setSpeed(s)) {
+      return false;
+    }
+    speed = s;
+    return true;
+  }
 };
