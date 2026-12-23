@@ -19,13 +19,15 @@ public:
 private:
   int active_page_ = static_cast<int>(Page::Playing);
   std::atomic<int> visible_page_{static_cast<int>(Page::Playing)};
+  Audio &audio_;
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
   Component root_;
 
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
-      : playing_page_(audio, config),
+      : audio_(audio),
+        playing_page_(audio, config),
         playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
     Component tabs =
         Container::Tab({playing_page_.load(), playlist_page_.load()}, &active_page_);
@@ -38,6 +40,11 @@ public:
       if (e == Event::F2) {
         switchTo(Page::Playlist);
         return true;
+      }
+      // 歌曲播放结束：在界面线程按当前播放模式自动切歌/循环
+      if (e == Event::Custom) {
+        audio_.handleTrackFinished();
+        return false;
       }
       return false;
     });
@@ -70,7 +77,8 @@ public:
           // 播放页需要实时刷新频谱；歌单页内容静态，不再定时重绘
           // （持续重绘会让中文输入法候选框闪烁）
         }
-          if (visible_page_.load() == static_cast<int>(Page::Playing)) {
+          if (visible_page_.load() == static_cast<int>(Page::Playing) ||
+              audio_.hasFinishedTrack()) {
             app.Post(ftxui::Event::Custom);
           }
       }

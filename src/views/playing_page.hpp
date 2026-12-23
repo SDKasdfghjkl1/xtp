@@ -168,11 +168,14 @@ private:
 
   Component makeProgressBar() {
     return Renderer([&] {
+      const string mode_text =
+          " 模式:" + string(audio_.playModeName()) + "(m) ";
       if (audio_.music_list.empty() || audio_.playid >= audio_.music_list.size()) {
         char speed_buf[32];
         snprintf(speed_buf, sizeof(speed_buf), " 速度:%.1fx(+/-) ", audio_.speed);
         return hbox({text(frame_status_ + " ") | color(Color::Yellow),
                      text(speed_buf) | color(Color::Cyan),
+                     text(mode_text) | color(Color::Magenta),
                      text("0%") | size(WIDTH, EQUAL, 3), gaugeRight(0)});
       }
 
@@ -191,6 +194,7 @@ private:
       snprintf(speed_buf, sizeof(speed_buf), " 速度:%.1fx(+/-) ", audio_.speed);
       return hbox({text(frame_status_ + " ") | color(Color::Yellow),
                    text(speed_buf) | color(Color::Cyan),
+                   text(mode_text) | color(Color::Magenta),
                    text(to_string(data_progress) + "%") | size(WIDTH, EQUAL, 3),
                    gaugeRight(data_progress / 100.0f)});
     });
@@ -229,6 +233,11 @@ public:
       }
       if (e == Event::Character('-') || e == Event::Character('_')) {
         cycleSpeed(-1);
+        return true;
+      }
+      // m：切换播放模式（顺序播放/列表循环/单曲循环/随机播放）
+      if (e == Event::Character('m') || e == Event::Character('M')) {
+        audio_.cyclePlayMode();
         return true;
       }
       // F：第一次按开始录制，再按一次停止并保存到 frames.txt
