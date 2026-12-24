@@ -182,6 +182,26 @@ bool AudioPlayer::setSpeed(float speed) {
 float AudioPlayer::getSpeed() const {
     return impl_->speed;
 }
+bool AudioPlayer::seekToMs(uint32_t positionMs) {
+    if (!impl_->loaded || impl_->dec.outputSampleRate == 0) return false;
+    const bool was_playing = impl_->playing;
+    if (was_playing) stop();
+    // 按当前解码器的输出采样率把毫秒换算成帧位置
+    ma_uint64 target = (ma_uint64)((double)positionMs / 1000.0 *
+                                   impl_->dec.outputSampleRate);
+    if (ma_decoder_seek_to_pcm_frame(&impl_->dec, target) != MA_SUCCESS) {
+        if (was_playing) start();
+        return false;
+    }
+    impl_->finished.store(false);
+    {
+        lock_guard<mutex> lk(impl_->m);
+        impl_->pos = positionMs;
+        for (auto &b : impl_->bars) b = 0.0f;
+    }
+    if (was_playing) return start();
+    return true;
+}
 bool AudioPlayer::isFinished() const {
     return impl_->finished.load();
 }

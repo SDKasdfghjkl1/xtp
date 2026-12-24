@@ -48,6 +48,26 @@ private:
     audio_.setSpeed(kSpeedSteps[idx]);
   }
 
+  void seekByMs(long long delta) {
+    if (audio_.music_list.empty()) {
+      return;
+    }
+    if (duration_ms_ == 0 && audio_.playid < audio_.music_list.size()) {
+      duration_ms_ = Tools::getSumTimeFromSong(
+          audio_.music_list[audio_.playid].file_path);
+    }
+    long long target =
+        static_cast<long long>(audio_.getPositionMs()) + delta;
+    if (target < 0) {
+      target = 0;
+    }
+    if (duration_ms_ > 0 &&
+        target > static_cast<long long>(duration_ms_)) {
+      target = duration_ms_;
+    }
+    audio_.seekToMs(static_cast<uint32_t>(target));
+  }
+
   void rebuildSidebar() {
     sidebar_song_ids_.clear();
     sidebar_song_ids_.reserve(audio_.music_list.size());
@@ -118,7 +138,8 @@ private:
                                Button("暂停/播放", [&] { audio_.toggle(); }, ButtonOption::Ascii()),
                                Button("下一首", [&] { audio_.next(); }, ButtonOption::Ascii())});
     return Renderer(control_menu, [control_menu]() {
-      return hbox({control_menu->Render() | xflex, text("  h:帮助") | dim}) |
+      return hbox({control_menu->Render() | xflex,
+                   text("  ,/.:±5秒  h:帮助") | dim}) |
              size(HEIGHT, EQUAL, 1);
     });
   }
@@ -234,6 +255,15 @@ public:
       }
       if (e == Event::Character('-') || e == Event::Character('_')) {
         cycleSpeed(-1);
+        return true;
+      }
+      // , / .：快退 / 快进 5 秒
+      if (e == Event::Character(',') || e == Event::Character('<')) {
+        seekByMs(-5000);
+        return true;
+      }
+      if (e == Event::Character('.') || e == Event::Character('>')) {
+        seekByMs(5000);
         return true;
       }
       // m：切换播放模式（顺序播放/列表循环/单曲循环/随机播放）
