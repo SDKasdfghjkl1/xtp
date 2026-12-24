@@ -184,6 +184,7 @@ public:
 
   vector<float> getVisualizerBars() { return core_.getVisualizerBars(); }
   float getPositionMs() { return core_.getPositionMs(); }
+  bool seekToMs(uint32_t ms) { return core_.seekToMs(ms); }
   bool setSpeed(float s) {
     if (!core_.setSpeed(s)) {
       return false;
