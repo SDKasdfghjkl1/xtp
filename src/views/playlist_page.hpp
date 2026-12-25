@@ -602,7 +602,7 @@ private:
       } else if (isSearching()) {
         search_hint = text(" 搜索：" + search_text_ + "（按 / 修改，Esc 清除）") | dim;
       } else {
-        search_hint = text(" 按 / 搜索歌名/歌手/专辑   h:帮助") | dim;
+        search_hint = text(" 按 / 搜索歌名/歌手/专辑   t:配色   h:帮助") | dim;
       }
       return hbox({
           text(" 分类：") | bold,
