@@ -12,6 +12,22 @@ using namespace ftxui;
 namespace fs = filesystem;
 using uint = unsigned int;
 
+namespace {
+fs::path userConfigPath() {
+#ifdef _WIN32
+  // Windows 下也遵循 ~/.config/xtp，与类 Unix 平台的默认路径保持一致
+  if (const char *xdg = getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+    return fs::path(xdg) / "xtp";
+  }
+  if (const char *profile = getenv("USERPROFILE"); profile && *profile) {
+    return fs::path(profile) / ".config" / "xtp";
+  }
+#endif
+  // 无法获取用户目录时退回 platformdirs 的平台默认路径
+  return platformdirs::user_config_path("xtp");
+}
+} // namespace
+
 int main(int argc, char *argv[]) {
   // 处理命令行输入
   CommandLine Cli_args;
@@ -19,9 +35,15 @@ int main(int argc, char *argv[]) {
     return 0;
   }
   // 处理配置文件
-  fs::path config_path = platformdirs::user_config_path("xtp");
+  fs::path config_path = userConfigPath();
   if (!fs::exists(config_path)) {
-    fs::create_directories(config_path);
+    std::error_code ec;
+    fs::create_directories(config_path, ec);
+    if (ec) {
+      // 自定义路径不可用时放弃，回退到 platformdirs 的默认目录
+      config_path = platformdirs::user_config_path("xtp");
+      fs::create_directories(config_path);
+    }
   }
   Config Config(config_path / "config.json");
   PlayLists PlayLists(config_path / "playlists.db");
@@ -57,7 +79,7 @@ int main(int argc, char *argv[]) {
   }
 
   // 加载默认歌单
-  Audio.load(PlayLists.getSongsInPlaylist(Config.default_playlist), false, 0);
+  Audio.load(PlayLists.getSongsInPlaylist(Config.default_playlist), true, 0);
 
   // 创建页面并开启页面循环
   ViewPageManager::run(Audio, Config, PlayLists);
