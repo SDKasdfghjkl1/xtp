@@ -13,7 +13,8 @@ class ViewPageSettings {
 private:
   static constexpr int kSidebarWidth = 32;
   static constexpr int kItemCount = 2;
-  static constexpr int kPlaylistNameWidth = 36;
+  static constexpr int kPlaylistNameColumnWidth = 26;
+  static constexpr int kPlaylistNameWidth = kPlaylistNameColumnWidth - 10;
   static constexpr size_t kPlaylistScrollSlot = 400000;
 
   Config &config_;
@@ -80,31 +81,30 @@ private:
     rows.push_back(separator());
 
     const vector<PlayLists::PlaylistTable> tables = playlists_.getPlaylistTable();
-    const PlayLists::PlaylistTable *current = nullptr;
-    for (const auto &table : tables) {
-      if (table.id == config_.default_playlist) {
-        current = &table;
-        break;
-      }
-    }
-    const string value = current ? playlistLabel(*current) : "未选择";
-    rows.push_back(text("当前值") | dim);
-    rows.push_back(hbox({
-        text("◀ ") | bold | color(config_.color_scheme),
-        Tools::makeScrollText(value, kPlaylistNameWidth, false, kPlaylistScrollSlot) |
-            bold | color(config_.color_scheme),
-        text(" ▶") | bold | color(config_.color_scheme),
-    }) | hcenter);
-    rows.push_back(text("歌单 ID：" + to_string(config_.default_playlist) + "    共 " +
-                        to_string(tables.size()) + " 个歌单") |
-                   dim | hcenter);
+    rows.push_back(hbox({text("歌单") | bold |
+                             size(WIDTH, EQUAL, kPlaylistNameColumnWidth),
+                         text("ID / 歌曲数量") | bold}));
     if (tables.empty()) {
-      rows.push_back(text("暂无歌单，请先在歌单页创建歌单") | dim | hcenter);
+      rows.push_back(text("暂无歌单，请先在歌单页创建歌单") | dim);
     }
-    rows.push_back(separator());
-    rows.push_back(text("说明：启动时默认加载该歌单；") | dim);
-    rows.push_back(text("-a 添加的歌曲也会加入该歌单。") | dim);
-    rows.push_back(text("←/→ 切换，修改会立即写入 config.json") | dim);
+    for (int i = 0; i < static_cast<int>(tables.size()); ++i) {
+      const auto &table = tables[i];
+      const bool current = table.id == config_.default_playlist;
+      const size_t count = playlists_.getSongsInPlaylist(table.id).size();
+      Element name_el =
+          hbox({
+              text(current ? "▶ " : "  ") | bold | color(config_.color_scheme),
+              Tools::makeScrollText(playlistLabel(table), kPlaylistNameWidth, false,
+                                    kPlaylistScrollSlot + static_cast<size_t>(i)) |
+                  bold | color(config_.color_scheme),
+              text(current ? "  ✓ 当前" : "") | bold | color(config_.color_scheme),
+          }) |
+          size(WIDTH, EQUAL, kPlaylistNameColumnWidth);
+      Element meta_el = text("ID: " + to_string(table.id) + " · " +
+                             to_string(count) + " 首") |
+                        dim;
+      rows.push_back(hbox({name_el, meta_el}));
+    }
     return vbox(std::move(rows)) | yframe | yflex | border;
   }
 
@@ -135,11 +135,6 @@ private:
       }
       rows.push_back(hbox({name_el, hbox(std::move(swatches))}));
     }
-    rows.push_back(separator());
-    rows.push_back(text("说明：同时应用到界面与频谱渐变；") | dim);
-    rows.push_back(text("按 t 可随时快速切换。") | dim);
-    rows.push_back(text("当前主题：" + config_.color_scheme_name) | dim);
-    rows.push_back(text("←/→ 切换，修改会立即写入 config.json") | dim);
     return vbox(std::move(rows)) | yframe | yflex | border;
   }
 
@@ -150,35 +145,41 @@ private:
                          : (text(" 修改自动写入 config.json ") | dim);
     return hbox({
         text(" 设置：") | bold,
-        text("↑/↓ 选择   ←/→ 修改") | dim,
+        text("Tab/Shift+Tab(n/p,J/K) 选择   ↑/↓(j/k) 修改") | dim,
         filler(),
         std::move(status),
     }) | size(HEIGHT, EQUAL, 1);
   }
 
+  void adjustSelected(int dir) {
+    if (selected_ == 0) {
+      cycleDefaultPlaylist(dir);
+    } else {
+      cycleTheme(dir);
+    }
+  }
+
+  void selectNext(int dir) {
+    selected_ = (selected_ + dir + kItemCount) % kItemCount;
+  }
+
   bool handleEvent(Event event) {
-    if (event == Event::ArrowUp) {
-      selected_ = (selected_ - 1 + kItemCount) % kItemCount;
+    if (event == Event::Tab || event == Event::Character('n') ||
+        event == Event::Character('N') || event == Event::Character('J')) {
+      selectNext(1);
       return true;
     }
-    if (event == Event::ArrowDown) {
-      selected_ = (selected_ + 1) % kItemCount;
+    if (event == Event::TabReverse || event == Event::Character('p') ||
+        event == Event::Character('P') || event == Event::Character('K')) {
+      selectNext(-1);
       return true;
     }
-    if (event == Event::ArrowLeft) {
-      if (selected_ == 0) {
-        cycleDefaultPlaylist(-1);
-      } else {
-        cycleTheme(-1);
-      }
+    if (event == Event::ArrowUp || event == Event::Character('k')) {
+      adjustSelected(-1);
       return true;
     }
-    if (event == Event::ArrowRight) {
-      if (selected_ == 0) {
-        cycleDefaultPlaylist(1);
-      } else {
-        cycleTheme(1);
-      }
+    if (event == Event::ArrowDown || event == Event::Character('j')) {
+      adjustSelected(1);
       return true;
     }
     return false;
