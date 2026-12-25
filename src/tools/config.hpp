@@ -93,6 +93,14 @@ public:
     setColorScheme((themeIndex() + dir + n) % n);
   }
 
+  // 修改默认歌单并写回 config.json
+  void setDefaultPlaylist(uint id) {
+    if (id == 0) return;
+    default_playlist = id;
+    config_json["default_playlist"] = id;
+    update();
+  }
+
   // 频谱横向渐变：t=0 左端 low，t=0.5 中间 mid，t=1 右端 high
   Color spectrumColor(float t) const {
     if (t < 0.0f) t = 0.0f;
