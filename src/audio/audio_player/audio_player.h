@@ -32,6 +32,9 @@ public:
   // 获取当前播放倍速
   float getSpeed() const;
 
+  // 当前歌曲是否已经播放到末尾（线程安全）
+  bool isFinished() const;
+
   // ===== 线程安全的数据获取接口 =====
 
   // 获取可视化数据，范围 0.0f ~ 1.0f
