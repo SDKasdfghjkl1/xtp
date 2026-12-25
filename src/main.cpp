@@ -57,7 +57,7 @@ int main(int argc, char *argv[]) {
   }
 
   // 加载默认歌单
-  Audio.load(PlayLists.getSongsInPlaylist(Config.default_playlist), true, 0);
+  Audio.load(PlayLists.getSongsInPlaylist(Config.default_playlist), false, 0);
 
   // 创建页面并开启页面循环
   ViewPageManager::run(Audio, Config, PlayLists);
