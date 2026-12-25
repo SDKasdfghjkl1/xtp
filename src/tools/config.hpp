@@ -22,10 +22,10 @@ public:
          Color::YellowLight},
         {"Cyan", Color::CyanLight, Color::BlueLight, Color::CyanLight,
          Color::White},
-        {"Pink", Color::MagentaLight, Color::Magenta, Color::MagentaLight,
-         Color::Yellow},
-        {"Orange", Color::Orange1, Color::Red, Color::Orange1,
-         Color::YellowLight},
+        {"Pink", Color::MagentaLight, Color::LightPink3, Color::LightPink1,
+         Color::LightGoldenrod1},
+        {"Orange", Color::Orange1, Color::LightSalmon3, Color::LightSalmon1,
+         Color::LightGoldenrod1},
     };
     return list;
   }
