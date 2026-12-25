@@ -22,6 +22,7 @@ private:
   int active_page_ = static_cast<int>(Page::Playing);
   std::atomic<int> visible_page_{static_cast<int>(Page::Playing)};
   Audio &audio_;
+  Config &config_;
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
   Component root_;
@@ -46,6 +47,7 @@ private:
           {"F1 / F2", "播放页 / 歌单页"},
           {"q", "退出播放器（搜索输入时先按 Esc）"},
           {"h", "打开 / 关闭本帮助"},
+          {"t", "切换配色主题：Green / Cyan / Pink / Orange"},
       };
       Elements lines;
       lines.push_back(hbox({text("快捷键") | bold | size(WIDTH, EQUAL, 10),
@@ -66,6 +68,7 @@ private:
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
       : audio_(audio),
+        config_(config),
         playing_page_(audio, config),
         playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
     Component tabs =
@@ -84,6 +87,12 @@ public:
       if ((e == Event::Character('h') || e == Event::Character('H')) &&
           !typing_in_search) {
         help_visible_ = !help_visible_;
+        return true;
+      }
+      // t：切换配色主题（搜索输入中不拦截）
+      if ((e == Event::Character('t') || e == Event::Character('T')) &&
+          !typing_in_search) {
+        config_.cycleColorScheme(1);
         return true;
       }
       if (help_visible_) {

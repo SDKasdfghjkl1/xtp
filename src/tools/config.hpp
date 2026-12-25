@@ -11,14 +11,34 @@ private:
   json default_conf = json::parse(R"({"default_playlist": 1,"color_scheme": "Green"})");
   fs::path config_path;
   json config_json;
+  static const vector<pair<string, Color>> &palette() {
+    static const vector<pair<string, Color>> schemes = {
+        {"Green", Color::Green},
+        {"Cyan", Color::CyanLight},
+        {"Pink", Color::MagentaLight},
+        {"Orange", Color::Orange1},
+    };
+    return schemes;
+  }
+  string getColor_scheme_name() const {
+    string name = config_json.value("color_scheme", "Green");
+    for (const auto &item : palette()) {
+      if (item.first == name) return name;
+    }
+    return "Green";
+  }
   Color getColor_scheme() {
-    map<string, Color> schemes = {{"Green", Color::Green}};
-    return schemes[config_json["color_scheme"]];
+    string name = getColor_scheme_name();
+    for (const auto &item : palette()) {
+      if (item.first == name) return item.second;
+    }
+    return Color::Green;
   };
 
 public:
   uint default_playlist;
   Color color_scheme;
+  string color_scheme_name;
   Config(fs::path config_path) {
     this->config_path = config_path;
     if (!fs::exists(config_path)) {
@@ -30,7 +50,26 @@ public:
     config_json = json::parse(out);
     // 初始化
     default_playlist = config_json.value("default_playlist", 1);
+    color_scheme_name = getColor_scheme_name();
     color_scheme = getColor_scheme();
+  }
+
+  // 切换配色主题：Green / Cyan / Pink / Orange，并写回 config.json
+  void cycleColorScheme(int dir = 1) {
+    int n = static_cast<int>(palette().size());
+    int idx = 0;
+    for (int i = 0; i < n; ++i) {
+      if (palette()[i].first == color_scheme_name) {
+        idx = i;
+        break;
+      }
+    }
+    idx = (idx + dir) % n;
+    if (idx < 0) idx += n;
+    color_scheme_name = palette()[idx].first;
+    color_scheme = palette()[idx].second;
+    config_json["color_scheme"] = color_scheme_name;
+    update();
   }
 
   void update() {

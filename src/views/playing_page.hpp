@@ -139,7 +139,7 @@ private:
                                Button("下一首", [&] { audio_.next(); }, ButtonOption::Ascii())});
     return Renderer(control_menu, [control_menu]() {
       return hbox({control_menu->Render() | xflex,
-                   text("  ,/.:±5秒  h:帮助") | dim}) |
+                   text("  t:配色  ,/.:±5秒  h:帮助") | dim}) |
              size(HEIGHT, EQUAL, 1);
     });
   }
