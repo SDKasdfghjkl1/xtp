@@ -138,8 +138,7 @@ private:
                                Button("暂停/播放", [&] { audio_.toggle(); }, ButtonOption::Ascii()),
                                Button("下一首", [&] { audio_.next(); }, ButtonOption::Ascii())});
     return Renderer(control_menu, [control_menu]() {
-      return hbox({control_menu->Render() | xflex,
-                   text("  ,/.:±5秒  h:帮助") | dim}) |
+      return hbox({control_menu->Render() | xflex}) |
              size(HEIGHT, EQUAL, 1);
     });
   }
@@ -148,9 +147,13 @@ private:
     return Renderer([&] {
       Elements v_gauges;
       auto data_col = frame_player_.active() ? frame_player_.bars() : audio_.getVisualizerBars();
-      for (float i : data_col) {
-        v_gauges.push_back(
-            gaugeUp(i) | color(Color::Interpolate(i, Color::Grey100, config_.color_scheme)) | flex);
+      const size_t n = data_col.size();
+      for (size_t c = 0; c < n; ++c) {
+        // 横向渐变：最左 low → 中间 mid → 最右 high（每套主题三色）
+        float t = n > 1 ? static_cast<float>(c) / static_cast<float>(n - 1)
+                        : 0.0f;
+        v_gauges.push_back(gaugeUp(data_col[c]) |
+                           color(config_.spectrumColor(t)) | flex);
       }
       return hbox(std::move(v_gauges)) | flex | border;
     });

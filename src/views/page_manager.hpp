@@ -22,10 +22,54 @@ private:
   int active_page_ = static_cast<int>(Page::Playing);
   std::atomic<int> visible_page_{static_cast<int>(Page::Playing)};
   Audio &audio_;
+  Config &config_;
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
   Component root_;
   bool help_visible_ = false;
+  bool theme_visible_ = false;
+  int theme_selected_ = 0;
+
+  Component makeThemeModal() {
+    return Renderer([this] {
+      const auto &list = Config::themes();
+      Elements lines;
+      lines.push_back(hbox({text("配色主题") | bold | size(WIDTH, EQUAL, 18),
+                            text("频谱渐变预览") | bold}));
+      lines.push_back(separator());
+      for (int i = 0; i < static_cast<int>(list.size()); ++i) {
+        const auto &th = list[i];
+        const bool selected = (i == theme_selected_);
+        const string marker = selected ? "▶ " : "  ";
+        const string current =
+            (th.name == config_.color_scheme_name) ? "  ✓ 当前" : "";
+        Element name_el = text(marker + th.name + current) | bold |
+                          color(th.accent) | size(WIDTH, EQUAL, 18);
+        Elements swatches;
+        for (int s = 0; s < 12; ++s) {
+          float t = s / 11.0f;
+          Color c;
+          if (t <= 0.5f) {
+            c = Color::Interpolate(t * 2.0f, th.low, th.mid);
+          } else {
+            c = Color::Interpolate((t - 0.5f) * 2.0f, th.mid, th.high);
+          }
+          swatches.push_back(text("█") | color(c));
+        }
+        Element bar_el = hbox(std::move(swatches));
+        if (selected) {
+          bar_el = bar_el | bold;
+        }
+        lines.push_back(hbox({name_el, bar_el}));
+      }
+      lines.push_back(separator());
+      lines.push_back(text("当前主题：" + config_.color_scheme_name) | dim);
+      lines.push_back(text("↑/↓ 选择   Enter 应用   Esc / q 取消") | dim |
+                      hcenter);
+      return window(text("配色主题"), vbox(std::move(lines))) |
+             bgcolor(Color::Black) | size(WIDTH, LESS_THAN, 56) | center;
+    });
+  }
 
   Component makeHelpModal() {
     return Renderer([this] {
@@ -46,6 +90,7 @@ private:
           {"F1 / F2", "播放页 / 歌单页"},
           {"q", "退出播放器（搜索输入时先按 Esc）"},
           {"h", "打开 / 关闭本帮助"},
+          {"t", "配色主题弹层：↑/↓ 选择，Enter 应用，Esc 取消"},
       };
       Elements lines;
       lines.push_back(hbox({text("快捷键") | bold | size(WIDTH, EQUAL, 10),
@@ -66,12 +111,16 @@ private:
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
       : audio_(audio),
+        config_(config),
         playing_page_(audio, config),
         playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
-    Component tabs =
+      Component tabs =
         Container::Tab({playing_page_.load(), playlist_page_.load()}, &active_page_);
     Component help_modal = makeHelpModal();
-    root_ = Modal(tabs, help_modal, &help_visible_) | CatchEvent([this](Event e) {
+    Component theme_modal = makeThemeModal();
+    root_ = Modal(Modal(tabs, help_modal, &help_visible_), theme_modal,
+                  &theme_visible_) |
+            CatchEvent([this](Event e) {
       // 歌曲播放结束：在界面线程按当前播放模式自动切歌/循环
       if (e == Event::Custom) {
         audio_.handleTrackFinished();
@@ -84,6 +133,41 @@ public:
       if ((e == Event::Character('h') || e == Event::Character('H')) &&
           !typing_in_search) {
         help_visible_ = !help_visible_;
+        return true;
+      }
+      // t：打开/关闭配色主题选择弹层（搜索输入中不拦截）
+      if ((e == Event::Character('t') || e == Event::Character('T')) &&
+          !typing_in_search && !help_visible_) {
+        if (!theme_visible_) {
+          theme_selected_ = config_.themeIndex();
+        }
+        theme_visible_ = !theme_visible_;
+        return true;
+      }
+      if (theme_visible_) {
+        const int n = static_cast<int>(Config::themes().size());
+        if (e == Event::ArrowUp) {
+          theme_selected_ = (theme_selected_ - 1 + n) % n;
+          return true;
+        }
+        if (e == Event::ArrowDown) {
+          theme_selected_ = (theme_selected_ + 1) % n;
+          return true;
+        }
+        if (e == Event::Return) {
+          config_.setColorScheme(theme_selected_);
+          theme_visible_ = false;
+          return true;
+        }
+        if (e == Event::Escape || e == Event::Character('q') ||
+            e == Event::Character('Q')) {
+          theme_visible_ = false;
+          return true;
+        }
+        if (e.is_mouse() && e.mouse().button == Mouse::Left &&
+            e.mouse().motion == Mouse::Pressed) {
+          theme_visible_ = false;
+        }
         return true;
       }
       if (help_visible_) {
