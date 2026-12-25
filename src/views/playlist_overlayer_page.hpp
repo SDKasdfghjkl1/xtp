@@ -237,6 +237,7 @@ private:
 
   Component makeMenu() {
     MenuOption option = MenuOption::Vertical();
+    option.focused_entry = Ref<int>(&menu_selected_);
     option.entries_option.transform = [this](const EntryState &state) {
       const size_t slot =
           kOverlayScrollSlot + static_cast<size_t>(std::max(0, state.index));

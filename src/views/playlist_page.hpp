@@ -37,6 +37,7 @@ private:
   unordered_set<uint> selected_song_ids_;
 
   int category_index_ = 0;
+  int focused_panel_ = 0; // 0：侧栏列表，1：歌曲列表
   int sidebar_selected_ = 0;
   int song_selected_ = 0;
   int loaded_category_ = -1;
@@ -46,11 +47,11 @@ private:
   bool search_active_ = false;
 
   Box songs_panel_box_{};
+  array<Box, 3> category_boxes_{};
   string detail_path_;
   uint detail_duration_ms_ = 0;
   size_t detail_lyric_lines_ = 0;
 
-  Component category_menu_;
   Component sidebar_menu_;
   Component song_menu_;
   Component top_bar_;
@@ -62,8 +63,11 @@ private:
   ViewPagePlaylistOverlayer overlayer_;
 
   void loadData() {
-    // 歌单分类：按歌单表顺序列出歌单及其中的歌曲
+    // 歌单分类：首项为虚拟的“全部歌曲”，其后按歌单表顺序列出歌单
+    const vector<PlayLists::Song> all_songs = playlists_.getAllSongs();
     categories_[0] = {};
+    categories_[0].names.push_back("全部歌曲");
+    categories_[0].songs.push_back(all_songs);
     for (const auto &playlist : playlists_.getPlaylistTable()) {
       const string name = playlist.name.empty() ? "未命名歌单" : playlist.name;
       categories_[0].names.push_back(name);
@@ -71,7 +75,6 @@ private:
     }
 
     // 专辑 / 艺术家分类：从全部歌曲中按元数据分组
-    const vector<PlayLists::Song> all_songs = playlists_.getAllSongs();
     auto group_songs = [&](CategoryData &data, const string &fallback,
                            const function<string(const PlayLists::Song &)> &key_of) {
       data = {};
@@ -204,7 +207,11 @@ private:
 
     sidebar_selected_ =
         std::clamp(sidebar_selected_, 0, static_cast<int>(sidebar_entries_.size()) - 1);
-    if (isAddPlaylistEntry(sidebar_selected_)) {
+    if (isAddPlaylistEntry(sidebar_selected_) && !isSearching()) {
+      if (loaded_sidebar_ != -1 || !songs_.empty() || !song_entries_.empty()) {
+        clearSongs();
+      }
+      selected_song_ids_.clear();
       return;
     }
     if (sidebar_selected_ != loaded_sidebar_) {
@@ -244,14 +251,15 @@ private:
   }
 
   uint currentPlaylistId() {
-    if (loaded_category_ != 0 || loaded_sidebar_ < 0) {
+    if (loaded_category_ != 0 || loaded_sidebar_ <= 0) {
       return 0;
     }
     const auto tables = playlists_.getPlaylistTable();
-    if (loaded_sidebar_ >= static_cast<int>(tables.size())) {
+    const int table_index = loaded_sidebar_ - 1;
+    if (table_index >= static_cast<int>(tables.size())) {
       return 0;
     }
-    return tables[loaded_sidebar_].id;
+    return tables[table_index].id;
   }
 
   // 浮动页执行增删改后重新加载分类和当前歌曲列表，并保留当前分组。
@@ -316,7 +324,7 @@ private:
     const auto tables = playlists_.getPlaylistTable();
     for (int i = 0; i < static_cast<int>(tables.size()); ++i) {
       if (tables[i].id == playlist_id) {
-        next_sidebar = i;
+        next_sidebar = i + 1;
         break;
       }
     }
@@ -530,24 +538,9 @@ private:
     return vbox(std::move(rows));
   }
 
-  Component makeCategoryMenu() {
-    MenuOption option = MenuOption::Horizontal();
-    option.entries_option.transform = [this](const EntryState &state) {
-      Element e = text(" " + state.label + " ");
-      if (state.active) {
-        e = e | bold | color(config_.color_scheme);
-      }
-      if (state.focused) {
-        e = e | inverted;
-      }
-      return e;
-    };
-    option.on_change = [this] { syncData(); };
-    return Menu(&category_entries_, &category_index_, option);
-  }
-
   Component makeSidebarMenu() {
     MenuOption option = MenuOption::Vertical();
+    option.focused_entry = Ref<int>(&sidebar_selected_);
     option.entries_option.transform = [this](const EntryState &state) {
       const size_t slot =
           kSidebarScrollSlot + static_cast<size_t>(std::max(0, state.index));
@@ -565,11 +558,6 @@ private:
       return e;
     };
     option.on_change = [this] { syncData(); };
-    option.on_enter = [this] {
-      if (isAddPlaylistEntry(sidebar_selected_)) {
-        overlayer_.openAddPlaylist();
-      }
-    };
     return Menu(&sidebar_entries_, &sidebar_selected_, option);
   }
 
@@ -578,15 +566,18 @@ private:
     option.focused_entry = Ref<int>(&song_selected_);
     option.entries_option.transform = [this](const EntryState &state) {
       const size_t slot = kSongScrollSlot + static_cast<size_t>(std::max(0, state.index));
-      Element e = Tools::makeScrollText(state.label, songListTextWidth(), state.focused,
-                                        slot);
+      const int text_width = std::max(1, songListTextWidth() - 2);
+      Element e = hbox({
+          text(state.focused ? "▶ " : "  "),
+          Tools::makeScrollText(state.label, text_width, state.focused, slot),
+      });
       const bool selected =
           state.index >= 0 && state.index < static_cast<int>(songs_.size()) &&
           selected_song_ids_.count(songs_[state.index].id) > 0;
       if (state.active) {
         e = e | bold | color(config_.color_scheme);
       }
-      if (selected || state.focused) {
+      if (selected) {
         e = e | inverted;
       }
       return e;
@@ -595,18 +586,33 @@ private:
   }
 
   Component makeTopBar() {
-    return Renderer(category_menu_, [this] {
+    return Renderer([this] {
+      Elements category_elements;
+      category_elements.reserve(category_entries_.size());
+      for (int i = 0; i < static_cast<int>(category_entries_.size()); ++i) {
+        Element e = text(" " + category_entries_[i] + " ");
+        if (i == category_index_) {
+          e = e | bold | color(config_.color_scheme);
+        }
+        if (i < static_cast<int>(category_boxes_.size())) {
+          e = e | reflect(category_boxes_[i]);
+        }
+        category_elements.push_back(std::move(e));
+      }
       Element search_hint;
       if (search_active_) {
         search_hint = text(" 搜索：" + search_text_ + "_") | bold | color(config_.color_scheme);
+      } else if (!selected_song_ids_.empty()) {
+        search_hint =
+            text(" 按w进行操作 已选中" + to_string(selected_song_ids_.size()) + "首") | dim;
       } else if (isSearching()) {
         search_hint = text(" 搜索：" + search_text_ + "（按 / 修改，Esc 清除）") | dim;
       } else {
-        search_hint = text(" 按 / 搜索歌名/歌手/专辑   t:配色   h:帮助") | dim;
+        search_hint = text(" 按 / 搜索歌名/歌手/专辑   按空格进行选择") | dim;
       }
       return hbox({
           text(" 分类：") | bold,
-          category_menu_->Render(),
+          hbox(std::move(category_elements)),
           filler(),
           std::move(search_hint),
       });
@@ -624,6 +630,9 @@ private:
 
   Component makeSongsPanel() {
     return Renderer(song_menu_, [this] {
+      if (isAddPlaylistEntry(sidebar_selected_) && !isSearching()) {
+        return filler() | border;
+      }
       const int inner_width = songListTextWidth();
       Elements rows;
       if (sidebar_entries_.empty()) {
@@ -683,6 +692,18 @@ private:
   }
 
   bool handleSearchEvent(Event event) {
+    if (event.is_mouse() && event.mouse().button == Mouse::Left &&
+        event.mouse().motion == Mouse::Pressed) {
+      for (int i = 0; i < static_cast<int>(category_boxes_.size()); ++i) {
+        if (category_boxes_[i].Contain(event.mouse().x, event.mouse().y)) {
+          if (i != category_index_) {
+            category_index_ = i;
+            syncData();
+          }
+          return true;
+        }
+      }
+    }
     if (event.is_mouse() && category_index_ == 0 && !sidebar_entries_.empty() &&
         event.mouse().button == Mouse::Left &&
         event.mouse().motion == Mouse::Pressed &&
@@ -690,7 +711,21 @@ private:
       overlayer_.openAddPlaylist();
       return true;
     }
+    if (event == Event::Escape && !selected_song_ids_.empty()) {
+      selected_song_ids_.clear();
+      return true;
+    }
     if (!search_active_) {
+      // Tab / Shift+Tab：在当前分类（歌单/专辑/艺术家）间循环切换
+      if (event == Event::Tab || event == Event::TabReverse) {
+        const int count = static_cast<int>(category_entries_.size());
+        if (count > 0) {
+          const int step = event == Event::Tab ? 1 : count - 1;
+          category_index_ = (category_index_ + step) % count;
+          syncData();
+        }
+        return true;
+      }
       if (event == Event::Character('/')) {
         search_active_ = true;
         return true;
@@ -701,8 +736,19 @@ private:
         }
         return false;
       }
+      if (focused_panel_ == 0 && event == Event::Return) {
+        if (isAddPlaylistEntry(sidebar_selected_)) {
+          overlayer_.openAddPlaylist();
+        } else {
+          focused_panel_ = 1;
+        }
+        return true;
+      }
       if (event == Event::Escape) {
-        selected_song_ids_.clear();
+        if (focused_panel_ == 1) {
+          focused_panel_ = 0;
+          return true;
+        }
         if (isSearching()) {
           search_text_.clear();
           setSongSelected(0);
@@ -819,7 +865,6 @@ public:
             }) {
     loadData();
 
-    category_menu_ = makeCategoryMenu();
     sidebar_menu_ = makeSidebarMenu();
     song_menu_ = makeSongMenu();
     syncData();
@@ -829,8 +874,9 @@ public:
     songs_panel_ = makeSongsPanel();
     details_ = makeDetails();
 
-    auto content_menu = Container::Horizontal({sidebar_, songs_panel_});
-    auto root_menu = Container::Vertical({top_bar_, content_menu});
+    auto content_menu =
+        Container::Horizontal({sidebar_, songs_panel_}, &focused_panel_);
+    Component root_menu = content_menu;
     Component page_root =
         Renderer(root_menu, [this] {
           syncData();

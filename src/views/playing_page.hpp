@@ -240,7 +240,7 @@ public:
           vbox({sidebar_->Render(), control_bar_->Render()}) | size(WIDTH, EQUAL, kSidebarWidth);
       auto visualizer_column = visible_bar_->Render() | xflex;
       auto lyrics_column = lyrics_->Render() | size(WIDTH, EQUAL, kLyricsWidth) | align_right;
-      return window(text("xtp"),
+      return window(text("xtp - 播放"),
                     vbox({hbox({std::move(sidebar_column), std::move(visualizer_column),
                                 std::move(lyrics_column)}) |
                               yflex,

@@ -118,7 +118,7 @@ endif()
 # SQLiteModernCpp（header-only）
 add_library(sqlite_modern_cpp INTERFACE)
 add_library(sqlite_modern_cpp::sqlite_modern_cpp ALIAS sqlite_modern_cpp)
-target_include_directories(sqlite_modern_cpp INTERFACE ${sqlite_modern_cpp_SOURCE_DIR}/hdr)
+target_include_directories(sqlite_modern_cpp SYSTEM INTERFACE ${sqlite_modern_cpp_SOURCE_DIR}/hdr)
 target_link_libraries(sqlite_modern_cpp INTERFACE sqlite3::sqlite3)
 target_compile_features(sqlite_modern_cpp INTERFACE cxx_std_17)
 
