@@ -1,6 +1,7 @@
 #pragma once
 #include "playing_page.hpp"
 #include "playlist_page.hpp"
+#include "settings_page.hpp"
 #include <atomic>
 #include <chrono>
 #include <ftxui/ftxui.hpp>
@@ -16,6 +17,7 @@ public:
   enum class Page {
     Playing = 0,
     Playlist = 1,
+    Settings = 2,
   };
 
 private:
@@ -25,6 +27,7 @@ private:
   Config &config_;
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
+  ViewPageSettings settings_page_;
   Component root_;
   bool help_visible_ = false;
   bool theme_visible_ = false;
@@ -87,7 +90,7 @@ private:
           {"a / r", "全选 / 反选歌曲（歌单页）"},
           {"w", "歌曲操作：加入歌单 / 删除 / 播放 / 移除"},
           {"/", "搜索歌名 / 歌手 / 专辑（歌单页）"},
-          {"F1 / F2", "播放页 / 歌单页"},
+          {"F1 - F3", "播放页 / 歌单页 / 设置页"},
           {"q", "退出播放器（搜索输入时先按 Esc）"},
           {"h", "打开 / 关闭本帮助"},
           {"t", "配色主题弹层：↑/↓ 选择，Enter 应用，Esc 取消"},
@@ -113,9 +116,11 @@ public:
       : audio_(audio),
         config_(config),
         playing_page_(audio, config),
-        playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
+        playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }),
+        settings_page_(config, playlists) {
       Component tabs =
-        Container::Tab({playing_page_.load(), playlist_page_.load()}, &active_page_);
+          Container::Tab({playing_page_.load(), playlist_page_.load(), settings_page_.load()},
+                         &active_page_);
     Component help_modal = makeHelpModal();
     Component theme_modal = makeThemeModal();
     root_ = Modal(Modal(tabs, help_modal, &help_visible_), theme_modal,
@@ -184,13 +189,17 @@ public:
         }
         return true;
       }
-      // F1：播放页；F2：歌单页
+      // F1：播放页；F2：歌单页；F3：设置页
       if (e == Event::F1) {
         switchTo(Page::Playing);
         return true;
       }
       if (e == Event::F2) {
         switchTo(Page::Playlist);
+        return true;
+      }
+      if (e == Event::F3) {
+        switchTo(Page::Settings);
         return true;
       }
       return false;
