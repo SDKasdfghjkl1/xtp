@@ -246,4 +246,11 @@ inline Element makeScrollText(const string &content, int max_width, bool selecte
   }
   return text(make_visible(cycle_glyphs, cycle_widths, start));
 }
+
+// 弹层可见时压暗底层页面（终端无半透明，统一用 dim 模拟遮罩）
+inline ComponentDecorator DimWhen(function<bool()> visible) {
+  return Renderer([visible = std::move(visible)](Element content) {
+    return visible() ? (content | dim) : content;
+  });
+}
 } // namespace Tools

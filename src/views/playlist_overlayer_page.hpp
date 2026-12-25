@@ -277,13 +277,17 @@ private:
     }
 
     const bool picking = mode_ == Mode::AddToPlaylist;
+    const string count_text =
+        "已选 " + to_string(target_songs_.size()) + " 首歌曲";
     Elements rows;
-    rows.push_back(text("已选 " + to_string(target_songs_.size()) + " 首歌曲") |
-                   bold | color(config_.color_scheme));
     if (picking) {
-      rows.push_back(text("选择要加入的歌单：") | dim);
+      rows.push_back(hbox({text("选择要加入的歌单：") | dim, filler(),
+                           text(count_text) | dim}));
     } else if (source_playlist_id_ != 0 && !source_playlist_name_.empty()) {
-      rows.push_back(text("当前歌单：" + source_playlist_name_) | dim);
+      rows.push_back(hbox({text("当前歌单：" + source_playlist_name_) | dim,
+                           filler(), text(count_text) | dim}));
+    } else {
+      rows.push_back(text(count_text) | dim);
     }
     rows.push_back(separator());
     rows.push_back(menu_->Render() | yframe | size(HEIGHT, LESS_THAN, 10));

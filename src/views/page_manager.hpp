@@ -1,4 +1,5 @@
 #pragma once
+#include "helper_overlayer_page.hpp"
 #include "playing_page.hpp"
 #include "playlist_page.hpp"
 #include "settings_page.hpp"
@@ -28,8 +29,8 @@ private:
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
   ViewPageSettings settings_page_;
+  ViewPageHelperOverlayer helper_page_;
   Component root_;
-  bool help_visible_ = false;
   bool theme_visible_ = false;
   int theme_selected_ = 0;
 
@@ -74,75 +75,42 @@ private:
     });
   }
 
-  Component makeHelpModal() {
-    return Renderer([this] {
-      static const vector<pair<string, string>> rows = {
-          {"空格", "暂停 / 继续播放"},
-          {"← / →", "在页面内切换焦点"},
-          {"↑ / ↓", "上下移动选择"},
-          {"Tab", "在歌单页切换侧栏 / 歌曲列表"},
-          {"Enter", "确认 / 播放选中的歌曲"},
-          {"+ / -", "倍速切换（1.0x / 1.5x / 2.0x）"},
-          {", / .", "快退 / 快进 5 秒（播放页）"},
-          {"m", "播放模式：顺序 / 列表循环 / 单曲循环 / 随机"},
-          {"F / R", "动画帧录制 / 回放"},
-          {"J / K", "歌单内调整歌曲顺序"},
-          {"a / r", "全选 / 反选歌曲（歌单页）"},
-          {"w", "歌曲操作：加入歌单 / 删除 / 播放 / 移除"},
-          {"/", "搜索歌名 / 歌手 / 专辑（歌单页）"},
-          {"F1 - F3", "播放页 / 歌单页 / 设置页"},
-          {"q", "退出播放器（搜索输入时先按 Esc）"},
-          {"h", "打开 / 关闭本帮助"},
-          {"t", "配色主题弹层：↑/↓ 选择，Enter 应用，Esc 取消"},
-      };
-      Elements lines;
-      lines.push_back(hbox({text("快捷键") | bold | size(WIDTH, EQUAL, 10),
-                            text("功能") | bold}));
-      lines.push_back(separator());
-      for (const auto &row : rows) {
-        lines.push_back(hbox({text(row.first) | bold | color(Color::CyanLight) |
-                                  size(WIDTH, EQUAL, 10),
-                              text(row.second)}));
-      }
-      lines.push_back(separator());
-      lines.push_back(text("按 h / Esc / Enter / q 或点击任意处关闭") | dim | hcenter);
-      return window(text("快捷键帮助"), vbox(std::move(lines))) |
-             bgcolor(Color::Black) | size(WIDTH, LESS_THAN, 72) | center;
-    });
-  }
-
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
       : audio_(audio),
         config_(config),
         playing_page_(audio, config),
         playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }),
-        settings_page_(config, playlists) {
-      Component tabs =
-          Container::Tab({playing_page_.load(), playlist_page_.load(), settings_page_.load()},
-                         &active_page_);
-    Component help_modal = makeHelpModal();
-    Component theme_modal = makeThemeModal();
-    root_ = Modal(Modal(tabs, help_modal, &help_visible_), theme_modal,
-                  &theme_visible_) |
-            CatchEvent([this](Event e) {
+        settings_page_(config, playlists),
+        helper_page_(config) {
+      Component tabs = Container::Tab(
+          {playing_page_.load(), playlist_page_.load(), settings_page_.load()},
+          &active_page_);
+      Component dimmed_tabs =
+          tabs | Tools::DimWhen([this] {
+            return helper_page_.isVisible() || theme_visible_;
+          });
+      Component theme_modal = makeThemeModal();
+      root_ = Modal(Modal(dimmed_tabs, helper_page_.load(),
+                          helper_page_.visiblePtr()),
+                    theme_modal, &theme_visible_) |
+              CatchEvent([this](Event e) {
       // 歌曲播放结束：在界面线程按当前播放模式自动切歌/循环
       if (e == Event::Custom) {
         audio_.handleTrackFinished();
         return false;
       }
-      // h：打开/关闭快捷键帮助（搜索输入中不拦截，让 h 作为普通字符输入）
+      // ?：打开/关闭快捷键帮助（搜索输入中不拦截，让 ? 作为普通字符输入）
       const bool typing_in_search =
           active_page_ == static_cast<int>(Page::Playlist) &&
           playlist_page_.isSearchInputActive();
-      if ((e == Event::Character('h') || e == Event::Character('H')) &&
-          !typing_in_search) {
-        help_visible_ = !help_visible_;
+      if (e == Event::Character('?') && !typing_in_search) {
+        helper_page_.toggle();
         return true;
       }
       // t：打开/关闭配色主题选择弹层（搜索输入中不拦截）
       if ((e == Event::Character('t') || e == Event::Character('T')) &&
-          !typing_in_search && !help_visible_) {
+          !typing_in_search && !helper_page_.isVisible()) {
         if (!theme_visible_) {
           theme_selected_ = config_.themeIndex();
         }
@@ -175,19 +143,9 @@ public:
         }
         return true;
       }
-      if (help_visible_) {
-        if (e == Event::Escape || e == Event::Return ||
-            e == Event::Character('q') || e == Event::Character('Q') ||
-            e == Event::Character(' ') || e == Event::Character('h') ||
-            e == Event::Character('H')) {
-          help_visible_ = false;
-          return true;
-        }
-        if (e.is_mouse() && e.mouse().button == Mouse::Left &&
-            e.mouse().motion == Mouse::Pressed) {
-          help_visible_ = false;
-        }
-        return true;
+      // 帮助弹层可见时交给弹层自行处理关闭与事件屏蔽
+      if (helper_page_.isVisible()) {
+        return false;
       }
       // F1：播放页；F2：歌单页；F3：设置页
       if (e == Event::F1) {

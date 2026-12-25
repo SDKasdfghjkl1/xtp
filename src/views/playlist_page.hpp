@@ -848,6 +848,8 @@ public:
                                            }));
         }) |
         CatchEvent([this](Event event) { return handleSearchEvent(event); });
+    page_root = page_root |
+                Tools::DimWhen([this] { return overlayer_.isVisible(); });
     root_ = Modal(page_root, overlayer_.load(), overlayer_.visiblePtr());
   }
 
