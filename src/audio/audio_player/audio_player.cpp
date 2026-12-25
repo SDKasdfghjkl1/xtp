@@ -4,6 +4,7 @@ extern "C" {
 #include <cavacore.h>
 }
 #include "audio_player.h"
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -49,16 +50,22 @@ struct AudioPlayer::Impl {
     string file;
     bool loaded = false;
     bool playing = false;
+    std::atomic<bool> finished{false};
    static void onAudio(ma_device* d, void* output, const void*, ma_uint32 frames) {
         Impl* s = (Impl*)d->pUserData;
         int ch = s->dec.outputChannels;
         float* buf = (float*)output;
         // 输出 = 0
         for (int i = 0; i < (int)frames * ch; i++) buf[i] = 0;
+        if (s->finished.load()) return;
         // J Ma
         ma_uint64 got = 0;
-        if (ma_decoder_read_pcm_frames(&s->dec, output, frames, &got) != MA_SUCCESS || !got)
+        if (ma_decoder_read_pcm_frames(&s->dec, output, frames, &got) != MA_SUCCESS || !got) {
+            s->finished.store(true);
             return;
+        }
+        // 读到不足一帧缓冲说明已到文件末尾
+        if (got < frames) s->finished.store(true);
         // f → double → ca
         int total = min((int)got * ch, (int)s->in.size());
         for (int i = 0; i < total; i++) s->in[i] = buf[i];
@@ -81,6 +88,7 @@ AudioPlayer::~AudioPlayer() {
 }
 bool AudioPlayer::load(const string& file, int numBars) {
     stop();
+    impl_->finished.store(false);
     // 清上首
     if (impl_->plan) { cava_destroy(impl_->plan); free(impl_->plan); impl_->plan = nullptr; }
     if (impl_->loaded) { ma_decoder_uninit(&impl_->dec); impl_->loaded = false; }
@@ -111,9 +119,11 @@ bool AudioPlayer::load(const string& file, int numBars) {
     impl_->source_channels = native_channels;
     impl_->file = file;
     impl_->loaded = true;
+    impl_->finished.store(false);
     return true;}
 bool AudioPlayer::start() {
     if (!impl_->loaded || impl_->playing) return false;
+    impl_->finished.store(false);
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format   = ma_format_f32;
     cfg.playback.channels = impl_->dec.outputChannels;
@@ -161,6 +171,7 @@ bool AudioPlayer::setSpeed(float speed) {
     // 保持原来的播放位置（按新的输出采样率换算帧数）
     ma_uint64 target = (ma_uint64)((double)position / 1000.0 * impl_->dec.outputSampleRate);
     ma_decoder_seek_to_pcm_frame(&impl_->dec, target);
+    impl_->finished.store(false);
     {
         lock_guard<mutex> lk(impl_->m);
         impl_->pos = position;
@@ -170,6 +181,9 @@ bool AudioPlayer::setSpeed(float speed) {
 }
 float AudioPlayer::getSpeed() const {
     return impl_->speed;
+}
+bool AudioPlayer::isFinished() const {
+    return impl_->finished.load();
 }
 vector<float> AudioPlayer::getVisualizerBars() const {
     lock_guard<mutex> lk(impl_->m);
