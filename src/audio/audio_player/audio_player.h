@@ -32,6 +32,9 @@ public:
   // 获取当前播放倍速
   float getSpeed() const;
 
+  // 跳转到指定播放位置（毫秒），保留当前播放/暂停状态
+  bool seekToMs(uint32_t positionMs);
+
   // 当前歌曲是否已经播放到末尾（线程安全）
   bool isFinished() const;
 
