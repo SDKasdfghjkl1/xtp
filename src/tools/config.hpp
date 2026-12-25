@@ -7,30 +7,44 @@ using json =  nlohmann::json;
 using Color =  ftxui::Color;
 namespace fs = filesystem;
 class Config {
+public:
+  // 一套主题：主色 accent + 频谱横向渐变三色 low/mid/high
+  struct Theme {
+    string name;
+    Color accent;
+    Color low;
+    Color mid;
+    Color high;
+  };
+  static const vector<Theme> &themes() {
+    static const vector<Theme> list = {
+        {"Green", Color::Green, Color::CyanLight, Color::GreenLight,
+         Color::YellowLight},
+        {"Cyan", Color::CyanLight, Color::BlueLight, Color::CyanLight,
+         Color::White},
+        {"Pink", Color::MagentaLight, Color::Magenta, Color::MagentaLight,
+         Color::Yellow},
+        {"Orange", Color::Orange1, Color::Red, Color::Orange1,
+         Color::YellowLight},
+    };
+    return list;
+  }
+
 private:
   json default_conf = json::parse(R"({"default_playlist": 1,"color_scheme": "Green"})");
   fs::path config_path;
   json config_json;
-  static const vector<pair<string, Color>> &palette() {
-    static const vector<pair<string, Color>> schemes = {
-        {"Green", Color::Green},
-        {"Cyan", Color::CyanLight},
-        {"Pink", Color::MagentaLight},
-        {"Orange", Color::Orange1},
-    };
-    return schemes;
-  }
   string getColor_scheme_name() const {
     string name = config_json.value("color_scheme", "Green");
-    for (const auto &item : palette()) {
-      if (item.first == name) return name;
+    for (const auto &item : themes()) {
+      if (item.name == name) return name;
     }
     return "Green";
   }
   Color getColor_scheme() {
     string name = getColor_scheme_name();
-    for (const auto &item : palette()) {
-      if (item.first == name) return item.second;
+    for (const auto &item : themes()) {
+      if (item.name == name) return item.accent;
     }
     return Color::Green;
   };
@@ -54,22 +68,40 @@ public:
     color_scheme = getColor_scheme();
   }
 
-  // 切换配色主题：Green / Cyan / Pink / Orange，并写回 config.json
-  void cycleColorScheme(int dir = 1) {
-    int n = static_cast<int>(palette().size());
-    int idx = 0;
+  int themeIndex() const {
+    int n = static_cast<int>(themes().size());
     for (int i = 0; i < n; ++i) {
-      if (palette()[i].first == color_scheme_name) {
-        idx = i;
-        break;
-      }
+      if (themes()[i].name == color_scheme_name) return i;
     }
-    idx = (idx + dir) % n;
+    return 0;
+  }
+
+  // 选定第 idx 套主题：Green / Cyan / Pink / Orange，并写回 config.json
+  void setColorScheme(int idx) {
+    int n = static_cast<int>(themes().size());
+    idx %= n;
     if (idx < 0) idx += n;
-    color_scheme_name = palette()[idx].first;
-    color_scheme = palette()[idx].second;
+    color_scheme_name = themes()[idx].name;
+    color_scheme = themes()[idx].accent;
     config_json["color_scheme"] = color_scheme_name;
     update();
+  }
+
+  // 切换配色主题：Green / Cyan / Pink / Orange，并写回 config.json
+  void cycleColorScheme(int dir = 1) {
+    int n = static_cast<int>(themes().size());
+    setColorScheme((themeIndex() + dir + n) % n);
+  }
+
+  // 频谱横向渐变：t=0 左端 low，t=0.5 中间 mid，t=1 右端 high
+  Color spectrumColor(float t) const {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    const Theme &th = themes()[themeIndex()];
+    if (t <= 0.5f) {
+      return Color::Interpolate(t * 2.0f, th.low, th.mid);
+    }
+    return Color::Interpolate((t - 0.5f) * 2.0f, th.mid, th.high);
   }
 
   void update() {
