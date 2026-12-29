@@ -104,6 +104,29 @@ public:
     db << "DELETE FROM playlist WHERE id = ?;" << playlist_id;
     return true;
   }
+  // 重命名歌单
+  bool renamePlaylist(uint playlist_id, const string &new_name) {
+    if (new_name.empty()) {
+      return false;
+    }
+    uint count = 0;
+    db << "SELECT COUNT(*) FROM playlist WHERE id = ?;" << playlist_id >> count;
+    if (count == 0) {
+      return false;
+    }
+    uint name_count = 0;
+    db << "SELECT COUNT(*) FROM playlist WHERE name = ? AND id != ?;"
+       << new_name << playlist_id >> name_count;
+    if (name_count > 0) {
+      return false;
+    }
+    try {
+      db << "UPDATE playlist SET name = ? WHERE id = ?;" << new_name << playlist_id;
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
   // 将歌曲加入歌单
   bool addSongToPlaylist(uint playlist_id, uint song_id) {
     uint count = 0;

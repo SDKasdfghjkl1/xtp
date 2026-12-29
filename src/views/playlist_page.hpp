@@ -314,12 +314,26 @@ private:
     return true;
   }
 
-  // 新建歌单后刷新侧栏并选中新歌单。
-  void refreshAfterPlaylistAdded(uint playlist_id) {
-    loadData();
+  // 刷新侧栏并定位到指定歌单条目。
+  void applyPlaylistRefresh(int preferred_sidebar) {
     category_index_ = 0;
     loaded_category_ = 0;
     loadSidebarEntries();
+    if (sidebar_entries_.empty()) {
+      sidebar_selected_ = -1;
+    } else {
+      sidebar_selected_ = std::clamp(
+          preferred_sidebar, 0, static_cast<int>(sidebar_entries_.size()) - 1);
+    }
+    loaded_sidebar_ = -1;
+    selected_song_ids_.clear();
+    rebuildSongs();
+    syncData();
+  }
+
+  // 新建歌单后刷新侧栏并选中新歌单。
+  void refreshAfterPlaylistAdded(uint playlist_id) {
+    loadData();
     int next_sidebar = 0;
     const auto tables = playlists_.getPlaylistTable();
     for (int i = 0; i < static_cast<int>(tables.size()); ++i) {
@@ -328,16 +342,43 @@ private:
         break;
       }
     }
-    if (sidebar_entries_.empty()) {
-      sidebar_selected_ = -1;
-    } else {
-      sidebar_selected_ = std::clamp(
-          next_sidebar, 0, static_cast<int>(sidebar_entries_.size()) - 1);
+    applyPlaylistRefresh(next_sidebar);
+  }
+
+  // 重命名或删除歌单后刷新侧栏；删除时优先落在相邻歌单上。
+  void refreshAfterPlaylistRenamed(uint playlist_id) {
+    loadData();
+    int next_sidebar = 0;
+    const auto tables = playlists_.getPlaylistTable();
+    for (int i = 0; i < static_cast<int>(tables.size()); ++i) {
+      if (tables[i].id == playlist_id) {
+        next_sidebar = i + 1;
+        break;
+      }
     }
-    loaded_sidebar_ = -1;
-    selected_song_ids_.clear();
-    rebuildSongs();
-    syncData();
+    applyPlaylistRefresh(next_sidebar);
+  }
+
+  void refreshAfterPlaylistDeleted() {
+    const int old_sidebar = sidebar_selected_;
+    loadData();
+    const int playlist_count = static_cast<int>(playlists_.getPlaylistTable().size());
+    applyPlaylistRefresh(std::clamp(old_sidebar, 0, playlist_count));
+  }
+
+  bool openPlaylistOverlay() {
+    if (category_index_ != 0 || isSearching() || sidebar_selected_ <= 0 ||
+        sidebar_selected_ >= static_cast<int>(sidebar_entries_.size()) ||
+        isAddPlaylistEntry(sidebar_selected_)) {
+      return false;
+    }
+    const auto tables = playlists_.getPlaylistTable();
+    const int table_index = sidebar_selected_ - 1;
+    if (table_index < 0 || table_index >= static_cast<int>(tables.size())) {
+      return false;
+    }
+    overlayer_.openPlaylistActions(tables[table_index].id, tables[table_index].name);
+    return true;
   }
 
   void movePlaylistSongs(int direction) {
@@ -731,7 +772,10 @@ private:
         return true;
       }
       if (event == Event::Character('w') || event == Event::Character('W')) {
-        if (openOverlay()) {
+        if (!selected_song_ids_.empty() && openOverlay()) {
+          return true;
+        }
+        if (openPlaylistOverlay()) {
           return true;
         }
         return false;
@@ -862,7 +906,9 @@ public:
             },
             [this](uint playlist_id, const string &) {
               refreshAfterPlaylistAdded(playlist_id);
-            }) {
+            },
+            [this](uint playlist_id) { refreshAfterPlaylistRenamed(playlist_id); },
+            [this](uint) { refreshAfterPlaylistDeleted(); }) {
     loadData();
 
     sidebar_menu_ = makeSidebarMenu();

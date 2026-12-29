@@ -8,13 +8,15 @@
 using namespace std;
 using namespace ftxui;
 
-// 歌单页选中歌曲后按 w 打开的浮动操作页。
+// 歌单页按 w 打开的浮动操作页：歌曲操作与歌单操作（重命名 / 删除）。
 class ViewPagePlaylistOverlayer {
 private:
   enum class Mode {
     Actions,
     AddToPlaylist,
     AddPlaylist,
+    PlaylistActions,
+    RenamePlaylist,
   };
 
   static constexpr int kOverlayWidth = 52;
@@ -26,14 +28,19 @@ private:
   function<void()> on_changed_;
   function<void()> on_play_;
   function<void(uint, const string &)> on_playlist_added_;
+  function<void(uint)> on_playlist_renamed_;
+  function<void(uint)> on_playlist_deleted_;
 
   bool visible_ = false;
   Mode mode_ = Mode::Actions;
   vector<PlayLists::Song> target_songs_;
   uint source_playlist_id_ = 0;
   string source_playlist_name_;
+  uint target_playlist_id_ = 0;
+  string target_playlist_name_;
   string playlist_name_;
   string playlist_error_;
+  int input_cursor_position_ = 0;
 
   vector<string> action_entries_;
   vector<string> playlist_entries_;
@@ -84,6 +91,25 @@ private:
     mode_ = Mode::AddPlaylist;
     playlist_name_.clear();
     playlist_error_.clear();
+    input_cursor_position_ = 0;
+    active_component_ = 1;
+  }
+
+  void showPlaylistActions() {
+    mode_ = Mode::PlaylistActions;
+    action_entries_.clear();
+    action_entries_.push_back("重命名歌单");
+    action_entries_.push_back("删除歌单");
+    menu_entries_ = action_entries_;
+    menu_selected_ = 0;
+    active_component_ = 0;
+  }
+
+  void showRenamePlaylist() {
+    mode_ = Mode::RenamePlaylist;
+    playlist_name_ = target_playlist_name_;
+    playlist_error_.clear();
+    input_cursor_position_ = static_cast<int>(playlist_name_.size());
     active_component_ = 1;
   }
 
@@ -126,6 +152,50 @@ private:
     close();
     if (on_playlist_added_) {
       on_playlist_added_(playlist_id, name);
+    } else if (on_changed_) {
+      on_changed_();
+    }
+  }
+
+  void confirmRenamePlaylist() {
+    const string name = trimPlaylistName(playlist_name_);
+    if (name.empty()) {
+      playlist_error_ = "歌单名不能为空";
+      return;
+    }
+    for (const auto &playlist : playlists_.getPlaylistTable()) {
+      if (playlist.id != target_playlist_id_ && playlist.name == name) {
+        playlist_error_ = "歌单已存在";
+        return;
+      }
+    }
+    if (!playlists_.renamePlaylist(target_playlist_id_, name)) {
+      playlist_error_ = "重命名歌单失败";
+      return;
+    }
+    target_playlist_name_ = name;
+    const uint playlist_id = target_playlist_id_;
+    close();
+    if (on_playlist_renamed_) {
+      on_playlist_renamed_(playlist_id);
+    } else if (on_changed_) {
+      on_changed_();
+    }
+  }
+
+  void deleteSelectedPlaylist() {
+    if (target_playlist_id_ == config_.default_playlist) {
+      playlist_error_ = "默认歌单不能删除，请先在设置页更换默认歌单";
+      return;
+    }
+    const uint playlist_id = target_playlist_id_;
+    if (!playlists_.deletePlaylist(playlist_id)) {
+      playlist_error_ = "删除歌单失败";
+      return;
+    }
+    close();
+    if (on_playlist_deleted_) {
+      on_playlist_deleted_(playlist_id);
     } else if (on_changed_) {
       on_changed_();
     }
@@ -183,6 +253,14 @@ private:
       addToSelectedPlaylist();
       return;
     }
+    if (mode_ == Mode::PlaylistActions) {
+      if (menu_selected_ == 0) {
+        showRenamePlaylist();
+      } else if (menu_selected_ == 1) {
+        deleteSelectedPlaylist();
+      }
+      return;
+    }
     switch (menu_selected_) {
     case 0:
       showPlaylistPicker();
@@ -208,6 +286,9 @@ private:
     if (event == Event::Escape) {
       if (mode_ == Mode::AddToPlaylist) {
         showActions();
+      } else if (mode_ == Mode::RenamePlaylist) {
+        playlist_error_.clear();
+        showPlaylistActions();
       } else {
         close();
       }
@@ -216,6 +297,13 @@ private:
     if (mode_ == Mode::AddPlaylist) {
       if (event == Event::Return) {
         confirmAddPlaylist();
+        return true;
+      }
+      return false;
+    }
+    if (mode_ == Mode::RenamePlaylist) {
+      if (event == Event::Return) {
+        confirmRenamePlaylist();
         return true;
       }
       return false;
@@ -259,13 +347,15 @@ private:
   Component makeInput() {
     InputOption option = InputOption::Default();
     option.multiline = false;
+    option.cursor_position = &input_cursor_position_;
     option.on_change = [this] { playlist_error_.clear(); };
     return Input(&playlist_name_, "输入歌单名", option);
   }
 
   Element render() {
-    if (mode_ == Mode::AddPlaylist) {
-      string hint = " 添加歌单";
+    if (mode_ == Mode::AddPlaylist || mode_ == Mode::RenamePlaylist) {
+      const bool renaming = mode_ == Mode::RenamePlaylist;
+      string hint = renaming ? " 重命名歌单" : " 添加歌单";
       if (!playlist_error_.empty()) {
         hint += "  " + playlist_error_;
       }
@@ -274,6 +364,21 @@ private:
       title = title | color(playlist_error_.empty() ? config_.theme_color
                                                     : Color::Red);
       return window(title, input_->Render() | xflex) |
+             size(WIDTH, EQUAL, kOverlayWidth);
+    }
+
+    if (mode_ == Mode::PlaylistActions) {
+      Elements rows;
+      rows.push_back(text("歌单：" + target_playlist_name_) | dim);
+      if (!playlist_error_.empty()) {
+        rows.push_back(text(" " + playlist_error_) | color(Color::Red));
+      }
+      rows.push_back(separator());
+      rows.push_back(menu_->Render() | yframe | size(HEIGHT, LESS_THAN, 10));
+      rows.push_back(separator());
+      rows.push_back(text("↑/↓ 选择  Enter 确认  Esc 关闭") | dim);
+      return window(text("歌单操作") | bold | color(config_.theme_color),
+                    vbox(std::move(rows))) |
              size(WIDTH, EQUAL, kOverlayWidth);
     }
 
@@ -306,10 +411,14 @@ public:
   ViewPagePlaylistOverlayer(Audio &audio, Config &config, PlayLists &playlists,
                             function<void()> on_changed = {},
                             function<void()> on_play = {},
-                            function<void(uint, const string &)> on_playlist_added = {})
+                            function<void(uint, const string &)> on_playlist_added = {},
+                            function<void(uint)> on_playlist_renamed = {},
+                            function<void(uint)> on_playlist_deleted = {})
       : audio_(audio), config_(config), playlists_(playlists),
         on_changed_(std::move(on_changed)), on_play_(std::move(on_play)),
-        on_playlist_added_(std::move(on_playlist_added)) {
+        on_playlist_added_(std::move(on_playlist_added)),
+        on_playlist_renamed_(std::move(on_playlist_renamed)),
+        on_playlist_deleted_(std::move(on_playlist_deleted)) {
     menu_ = makeMenu();
     input_ = makeInput();
     content_ = Container::Tab({menu_, input_}, &active_component_);
@@ -336,9 +445,28 @@ public:
     target_songs_.clear();
     source_playlist_id_ = 0;
     source_playlist_name_.clear();
+    target_playlist_id_ = 0;
+    target_playlist_name_.clear();
     playlist_tables_.clear();
     playlist_entries_.clear();
+    playlist_error_.clear();
     showAddPlaylist();
+    visible_ = true;
+  }
+
+  void openPlaylistActions(uint playlist_id, const string &playlist_name) {
+    if (playlist_id == 0) {
+      return;
+    }
+    target_songs_.clear();
+    source_playlist_id_ = 0;
+    source_playlist_name_.clear();
+    target_playlist_id_ = playlist_id;
+    target_playlist_name_ = playlist_name.empty() ? "未命名歌单" : playlist_name;
+    playlist_tables_.clear();
+    playlist_entries_.clear();
+    playlist_error_.clear();
+    showPlaylistActions();
     visible_ = true;
   }
 
